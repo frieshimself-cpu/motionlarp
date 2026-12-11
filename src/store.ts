@@ -3,7 +3,7 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { CopySettings, SellSettings } from './engine/settings.js';
+import { CALLOUT_LEADER, type CopySettings, type SellSettings } from './engine/settings.js';
 import type { SellOrder, SellReason } from './engine/rules.js';
 
 export type PositionStatus = 'opening' | 'open' | 'closed' | 'failed';
@@ -208,6 +208,12 @@ CREATE TABLE IF NOT EXISTS licenses (
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS callouts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  mint TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS seen (
   key TEXT PRIMARY KEY,
@@ -548,7 +554,28 @@ export class Store {
   /** Every wallet to watch: followed by an enabled copy, or behind an open position ("sell when they sell"
    *  keeps working after a copy is paused or deleted). */
   watchedLeaders(): string[] {
-    return this.all("SELECT c.leader FROM copies c JOIN users u ON u.id = c.user_id WHERE c.enabled = 1 AND c.deleted = 0 AND u.disabled = 0 UNION SELECT leader FROM positions WHERE status IN ('opening','open')").map((r) => String(r.leader));
+    // (callouts follow no wallet: there is nothing to watch for them)
+    return this.all("SELECT c.leader FROM copies c JOIN users u ON u.id = c.user_id WHERE c.enabled = 1 AND c.deleted = 0 AND u.disabled = 0 UNION SELECT leader FROM positions WHERE status IN ('opening','open')").map((r) => String(r.leader)).filter((l) => l !== CALLOUT_LEADER);
+  }
+
+  // ── callouts ──────────────────────────────────────────────────────────
+  insertCallout(c: { mint: string; text: string; now: number }): number {
+    return this.run('INSERT INTO callouts (mint, text, created_at) VALUES (?, ?, ?)', c.mint, c.text.slice(0, 300), c.now).lastInsertRowid;
+  }
+  /** Positions opened for one callout (its signature is on each). */
+  countPositionsWithSig(sig: string): number {
+    return num(this.get('SELECT COUNT(*) AS n FROM positions WHERE leader_sig = ?', sig)?.n);
+  }
+  deleteCallout(id: number): void {
+    this.run('DELETE FROM callouts WHERE id = ?', id);
+  }
+  /** How many callout copies are on (a coin called out is bought by each of them). */
+  countEnabledCalloutCopies(): number {
+    return this.enabledCopiesForLeader(CALLOUT_LEADER).length;
+  }
+  /** The latest callouts, newest first. */
+  recentCallouts(limit: number): { id: number; mint: string; text: string; createdAt: number }[] {
+    return this.all('SELECT id, mint, text, created_at FROM callouts ORDER BY id DESC LIMIT ?', limit).map((r) => ({ id: num(r.id), mint: String(r.mint), text: String(r.text), createdAt: num(r.created_at) }));
   }
 
   // ── positions and fills ───────────────────────────────────────────────

@@ -6,6 +6,8 @@ let config = null;
 let state = null;
 let tab = 'dash';
 let history = null;
+let callouts = null;
+const CALLOUT = 'CALLOUT';
 let pollTimer = null;
 /** The viewer's clock decides what "today" is, and on which day each trade closed: its offset now, and its time zone,
  *  whose offset may have been another one when a trade closed (summer time). */
@@ -49,7 +51,9 @@ function render() {
   const s = state;
   // Real and test kept apart here too: the real positions' profit, the test ones' beside it.
   const open = openPnl(s.positions);
-  const activeCopies = s.copies.filter((c) => c.enabled).length;
+  // (callouts have their own tab: the count is of the copies of wallets)
+  const wallets = s.copies.filter((c) => c.leader !== CALLOUT);
+  const activeCopies = wallets.filter((c) => c.enabled).length;
   // Profit cards show real trades once there are any; until then, test trades (labelled).
   const mode = s.pnl.primary;
   const main = s.pnl[mode];
@@ -63,6 +67,7 @@ function render() {
       <nav class="nav">
         <button class="${tab === 'dash' ? 'on' : ''}" data-tab="dash">Dashboard</button>
         <button class="${tab === 'history' ? 'on' : ''}" data-tab="history">History</button>
+        <button class="${tab === 'callouts' ? 'on' : ''}" data-tab="callouts">Callouts</button>
       </nav>
       <div class="right">
         ${modePill(s.server)}
@@ -76,21 +81,23 @@ function render() {
         <div class="card stat"><div class="label">Wallet balance</div><div class="value">${s.wallet && s.wallet.sol !== null && s.wallet.sol !== undefined ? `${fmtSol(s.wallet.sol, 3)} <small>SOL</small>` : '—'}</div><div class="foot">${s.wallet ? esc(short(s.wallet.pubkey)) : 'no wallet yet'}</div></div>
         <div class="card stat"><div class="label">Profit today${tag}</div><div class="value ${cls(main.todaySol)}">${signed(main.todaySol, 3)} <small>SOL</small></div><div class="foot">last 7 days <span class="${cls(main.weekSol)}">${signed(main.weekSol, 3)}</span>${otherNote(other.todaySol) ? ` · ${otherNote(other.todaySol)}` : ''}</div></div>
         <div class="card stat"><div class="label">Profit all time${tag}</div><div class="value ${cls(main.allSol)}">${signed(main.allSol, 3)} <small>SOL</small></div><div class="foot">${main.trades} trades · ${winRate}${otherNote(other.allSol) ? ` · ${otherNote(other.allSol)}` : ''}</div></div>
-        <div class="card stat"><div class="label">Open positions${open.test ? ' <span class="tag off">test</span>' : ''}</div><div class="value">${s.positions.length}</div><div class="foot"><span class="${cls(open.sol)}">${signed(open.sol)} SOL</span> unrealized${open.testSol !== null ? ` · test: ${signed(open.testSol)}` : ''} · copying ${activeCopies} of ${s.copies.length}</div></div>
+        <div class="card stat"><div class="label">Open positions${open.test ? ' <span class="tag off">test</span>' : ''}</div><div class="value">${s.positions.length}</div><div class="foot"><span class="${cls(open.sol)}">${signed(open.sol)} SOL</span> unrealized${open.testSol !== null ? ` · test: ${signed(open.testSol)}` : ''} · copying ${activeCopies} of ${wallets.length}</div></div>
       </section>
-      ${tab === 'history' ? renderHistory() : renderDash()}
+      ${tab === 'history' ? renderHistory() : tab === 'callouts' ? renderCallouts() : renderDash()}
     </main>`;
   $('#logout').addEventListener('click', async () => { await api('POST', '/api/logout').catch(() => {}); state = null; renderAuth(); });
   $$('[data-tab]', app).forEach((b) => b.addEventListener('click', async () => {
     tab = b.dataset.tab;
     if (tab === 'history') history = await api('GET', `/api/history${TZ}`).catch(() => null);
+    if (tab === 'callouts') callouts = await api('GET', '/api/callouts').catch(() => callouts);
     render();
   }));
   bindDash();
 }
 
 function renderDash() {
-  const s = state;
+  // (callouts have their own tab)
+  const s = { ...state, copies: state.copies.filter((c) => c.leader !== CALLOUT), positions: state.positions.filter((p) => p.leader !== CALLOUT) };
   return `<section class="grid cols">
     <div class="stack">
       ${renderWallet()}
@@ -106,6 +113,29 @@ function renderDash() {
     <div class="card">
       <div class="card-head"><h2>Activity<span class="sub">every buy, sell and skip</span></h2></div>
       <div class="card-body flush">${s.events.length ? `<ul class="feed">${s.events.map(renderEvent).join('')}</ul>` : '<div class="empty">Nothing yet.</div>'}</div>
+    </div>
+  </section>`;
+}
+
+function renderCallouts() {
+  const mine = state.copies.find((c) => c.leader === CALLOUT);
+  const open = state.positions.filter((p) => p.leader === CALLOUT);
+  const list = callouts?.callouts ?? [];
+  return `<section class="grid cols">
+    <div class="stack">
+      ${renderWallet()}
+      <div class="card">
+        <div class="card-head"><h2>Callouts</h2><div class="actions">${mine ? '' : '<button class="btn small primary" id="new-callout">Turn on callouts</button>'}</div></div>
+        <div class="card-body flush">${mine ? renderCopy(mine) : '<div class="empty"><b>Callouts are off</b>When a coin is called out you buy it automatically, with your own buy size, fees and sell rules (set up the same way as a copy).</div>'}</div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Callout positions<span class="sub">${open.length}</span></h2></div>
+        <div class="card-body flush">${open.length ? open.map(renderPosition).join('') : '<div class="empty"><b>Nothing open</b>A position appears the moment a coin is called out.</div>'}</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Latest callouts<span class="sub">newest first</span></h2></div>
+      <div class="card-body flush">${list.length ? `<ul class="feed">${list.map((c) => `<li class="buy"><span class="ic">↗</span><div><div class="msg"><a href="${coinLink(c.mint)}" target="_blank" rel="noopener" class="mono">${esc(short(c.mint))}</a></div><div class="when">${ago(c.createdAt)}</div></div></li>`).join('')}</ul>` : '<div class="empty">No callouts yet.</div>'}</div>
     </div>
   </section>`;
 }
@@ -168,7 +198,7 @@ function renderCopy(c) {
     <div class="avatar" style="background:${color}">${esc(initials)}</div>
     <div class="info">
       <div class="name">${esc(c.name)} ${state.server.live ? '<span class="pill live">LIVE</span>' : '<span class="pill test">TEST</span>'}</div>
-      <div class="meta"><a href="${solscanAcct(c.leader)}" target="_blank" rel="noopener" class="mono">${esc(short(c.leader))}</a> · buy <b>${plain(c.buySol)}</b> SOL when they buy ≥ <b>${plain(c.minLeaderBuySol)}</b> SOL · ${esc(feeText(c))} SOL · slippage ${plain(c.slippagePct)}%</div>
+      <div class="meta">${c.leader === CALLOUT ? 'every callout' : `<a href="${solscanAcct(c.leader)}" target="_blank" rel="noopener" class="mono">${esc(short(c.leader))}</a>`} · buy <b>${plain(c.buySol)}</b> SOL${c.leader === CALLOUT ? '' : ` when they buy ≥ <b>${plain(c.minLeaderBuySol)}</b> SOL`} · ${esc(feeText(c))} SOL · slippage ${plain(c.slippagePct)}%</div>
       <div class="meta">${copyNumbers(c.stats)}</div>
       <div class="tags">${sellTags(c.sell)}</div>
     </div>
@@ -243,6 +273,7 @@ function renderHistory() {
 
 function bindDash() {
   $('#new-copy')?.addEventListener('click', () => openEditor());
+  $('#new-callout')?.addEventListener('click', () => openEditor(undefined, undefined, 'callout'));
   $$('[data-preset-open]', app).forEach((b) => b.addEventListener('click', () => openEditor(undefined, config.presets.find((p) => p.id === b.dataset.presetOpen))));
   $$('[data-edit]', app).forEach((b) => b.addEventListener('click', () => openEditor(state.copies.find((c) => c.id === Number(b.dataset.edit)))));
   $$('[data-toggle]', app).forEach((el) => el.addEventListener('change', async () => {
@@ -296,9 +327,18 @@ function rule(id, title, desc, on, body) {
 
 const OF = { left: "of what's left", bag: 'of the original bag' };
 
-function openEditor(copy, preset) {
+function openEditor(copy, preset, kind) {
+  // A callout copy is the same settings with no wallet to follow: its wallet, minimum and "sell when they sell" are
+  // out of sight (they hold their fixed values).
+  const callout = copy ? copy.leader === CALLOUT : kind === 'callout';
   // A preset fills everything, the buy amount included; every field can still be changed before saving.
-  const d = copy || { ...config.defaults, ...(preset ? structuredClone(preset.settings) : {}), sell: structuredClone((preset?.settings ?? config.defaults).sell) };
+  const d = copy || { ...config.defaults, ...(preset ? structuredClone(preset.settings) : {}), sell: structuredClone((preset?.settings ?? config.defaults).sell), ...(callout ? { leader: CALLOUT, name: 'Callouts', minLeaderBuySol: 0, buySol: 0.1 } : {}) };
+  if (callout) {
+    d.sell.mirror = { ...d.sell.mirror, enabled: false };
+    // A coin called out has no wallet to follow out of it: a new callout setup starts with a stop loss on (sell it all
+    // at 30 % down), which can be changed or switched off like any rule.
+    if (!copy && !d.sell.stopLoss.length) d.sell.stopLoss = [{ lossPct: 30, percent: 100 }];
+  }
   const timedOf = d.sell.timedOf === 'bag' ? 'bag' : 'left';
   const mirrorMode = ['all', 'exit'].includes(d.sell.mirror.mode) ? d.sell.mirror.mode : 'same';
   const presets = config.presets ?? [];
@@ -307,24 +347,25 @@ function openEditor(copy, preset) {
   const st = d.sellTipSol ?? d.tipSol ?? 0;
   openModal(`
     <form id="copy-form" novalidate>
-    <div class="modal-head"><h3>${copy ? `Edit ${esc(copy.name)}` : 'New copy'}</h3><button type="button" class="btn small ghost" id="cancel-x" aria-label="Close">✕</button></div>
+    <div class="modal-head"><h3>${copy ? `Edit ${esc(copy.name)}` : callout ? 'Callouts' : 'New copy'}</h3><button type="button" class="btn small ghost" id="cancel-x" aria-label="Close">✕</button></div>
     <div class="modal-body">
-      ${!copy && presets.length ? `<div class="group preset-bar">
+      ${!copy && !callout && presets.length ? `<div class="group preset-bar">
         <div class="title">One-click setup</div>
         <div class="presets">${presets.map((p) => `<button type="button" class="btn ${preset?.id === p.id ? 'primary' : ''}" data-use-preset="${esc(p.id)}">${esc(p.name)}</button>`).join('')}
           <span class="dim" style="font-size:12.5px">${preset ? `<b>${esc(preset.name)}</b> is filled in below. Check the buy amount and press Start copying.` : 'Fills in the wallet, the fees and the sell rules for you.'}</span></div>
       </div>` : ''}
       <div class="group">
         <div class="title">Who and how much</div>
-        <div class="row2">
+        ${callout ? '<div class="hint" style="margin-bottom:10px">Every coin that is called out is bought with the settings below.</div>' : ''}
+        <div class="row2" ${callout ? 'style="display:none"' : ''}>
           <div class="field"><label for="f-leader">${copy ? 'Wallet to copy' : 'Wallets to copy'}</label>${copy
             ? `<input id="f-leader" type="text" value="${esc(d.leader)}" placeholder="Solana wallet address" autocomplete="off" spellcheck="false" required>`
-            : `<textarea id="f-leader" rows="2" style="min-height:42px" placeholder="One wallet address — or several, one per line" autocomplete="off" spellcheck="false" required>${esc(preset ? d.leader : '')}</textarea><div class="hint">Several addresses make one copy each, with these same settings.</div>`}</div>
+            : `<textarea id="f-leader" rows="2" style="min-height:42px" placeholder="One wallet address — or several, one per line" autocomplete="off" spellcheck="false" required>${esc(preset || callout ? d.leader : '')}</textarea><div class="hint">Several addresses make one copy each, with these same settings.</div>`}</div>
           <div class="field"><label for="f-name">Nickname</label><input id="f-name" type="text" value="${esc(d.name)}" maxlength="40" placeholder="Optional"></div>
         </div>
         <div class="row2">
           <div class="field"><label for="f-buy">Your buy</label><div class="unit"><input id="f-buy" type="text" inputmode="decimal" min="0.001" step="any" value="${box(d.buySol)}"><span>SOL</span></div><div class="hint" id="buy-hint"></div></div>
-          <div class="field"><label for="f-min">Only when they buy at least</label><div class="unit"><input id="f-min" type="text" inputmode="decimal" min="0" step="any" value="${box(d.minLeaderBuySol)}"><span>SOL</span></div><div class="hint">Their smaller buys are skipped.</div></div>
+          <div class="field" ${callout ? 'style="display:none"' : ''}><label for="f-min">Only when they buy at least</label><div class="unit"><input id="f-min" type="text" inputmode="decimal" min="0" step="any" value="${box(d.minLeaderBuySol)}"><span>SOL</span></div><div class="hint">Their smaller buys are skipped.</div></div>
         </div>
       </div>
 
@@ -344,9 +385,9 @@ function openEditor(copy, preset) {
 
       <div class="group">
         <div class="title">Sell rules</div>
-        ${rule('mirror', 'Sell when they sell', 'When the wallet sells, you sell.', d.sell.mirror.enabled,
+        ${callout ? '<div style="display:none">' : ''}${rule('mirror', 'Sell when they sell', 'When the wallet sells, you sell.', d.sell.mirror.enabled,
           `<div class="seg" id="f-mirror-mode"><button type="button" data-v="same" class="${mirrorMode === 'same' ? 'on' : ''}">Same % as them</button><button type="button" data-v="all" class="${mirrorMode === 'all' ? 'on' : ''}">Sell everything</button><button type="button" data-v="exit" class="${mirrorMode === 'exit' ? 'on' : ''}">Only their full exit</button></div>
-           <div class="hint" id="mirror-hint"></div>`)}
+           <div class="hint" id="mirror-hint"></div>`)}${callout ? '</div>' : ''}
         ${rule('timed', 'Timed sells', 'Sell parts of your bag at set times after your buy lands.', d.sell.timed.length > 0,
           `<div class="seg" id="f-timed-of" style="margin-bottom:10px"><button type="button" data-v="left" class="${timedOf === 'left' ? 'on' : ''}">% of what's left</button><button type="button" data-v="bag" class="${timedOf === 'bag' ? 'on' : ''}">% of the original bag</button></div>
            <div class="hint" id="timed-hint" style="margin:0 0 10px"></div>
@@ -370,7 +411,7 @@ function openEditor(copy, preset) {
     </div>
     <div class="modal-foot">
       <div>${copy ? '<button type="button" class="btn danger" id="delete-copy">Delete</button>' : ''}</div>
-      <div style="display:flex;gap:8px"><button type="button" class="btn" id="cancel">Cancel</button><button type="submit" class="btn primary">${copy ? 'Save changes' : 'Start copying'}</button></div>
+      <div style="display:flex;gap:8px"><button type="button" class="btn" id="cancel">Cancel</button><button type="submit" class="btn primary">${copy ? 'Save changes' : callout ? 'Turn on callouts' : 'Start copying'}</button></div>
     </div>
     </form>`);
   const form = $('#copy-form');
@@ -512,6 +553,7 @@ async function loadState() {
     state = await api('GET', `/api/state${TZ}`);
     failedPolls = 0;
     if (tab === 'history') history = await api('GET', `/api/history${TZ}`).catch(() => history);
+    if (tab === 'callouts') callouts = await api('GET', '/api/callouts').catch(() => callouts);
     // Never re-draw under someone typing (the private key box above all). A switch is not typing, and neither is
     // the login form: after Enter in the key box the dashboard must replace it. Nor while text on the page is being
     // selected (to copy an address): the re-draw would drop the selection.

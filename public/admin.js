@@ -16,6 +16,10 @@ let settingsNote = { text: '', cls: 'muted' };
 /** What was typed on the Admin tab and not sent, kept while the Status tab is shown (a look at Status emptied the boxes,
  *  and a Save then sent the old values). */
 let typedAway = null;
+/** A callout waiting for the owner's "Yes" (one send buys for every user who has callouts on), and what the last one did. */
+let calloutAsk = null;
+let calloutNote = '';
+const BASE58 = /[1-9A-HJ-NP-Za-km-z]{32,44}/g;
 
 /**
  * The page's two clocks: started when the owner's page is shown (opened logged in, or after a login through the form,
@@ -51,6 +55,7 @@ function renderLogin(error = '') {
   // The session is over: so is what its page said and held (a word being composed is lost with its box).
   settingsNote = { text: '', cls: 'muted' };
   typedAway = null;
+  calloutAsk = null; // (a question about a coin does not outlive the session)
   composing = false;
   app.innerHTML = `
     <section class="auth"><div class="auth-in">
@@ -94,6 +99,7 @@ function bindTop() {
   $$('[data-tab]', app).forEach((b) => b.addEventListener('click', () => {
     // What is typed on the Admin tab goes with the owner to Status and comes back with them.
     const kept = tab === 'admin' ? { ...keepTyped(), where: null } : typedAway;
+    calloutAsk = null; // (leaving the tab drops the question)
     tab = b.dataset.tab;
     typedAway = tab === 'admin' ? null : kept;
     render();
@@ -270,6 +276,19 @@ function render() {
 
       <div class="stack">
         <div class="card">
+          <div class="card-head"><h2>Callout<span class="sub">${s.callouts.copies} ${s.callouts.copies === 1 ? 'user has' : 'users have'} callouts on</span></h2></div>
+          <div class="card-body">
+            <form id="callout-form" class="inline-form">
+              <div class="field"><label for="callout-text">pump.fun link or coin address</label><input id="callout-text" type="text" autocomplete="off" spellcheck="false" placeholder="https://pump.fun/coin/…" value="${esc(calloutAsk?.text ?? '')}" ${calloutAsk ? 'readonly' : ''}></div>
+              ${calloutAsk ? '' : '<button class="btn primary" type="submit" id="callout-send">Send callout</button>'}
+            </form>
+            ${calloutAsk ? `<div class="note" style="margin-top:12px">Buy <b class="mono">${esc(short(calloutAsk.mint))}</b> now for <b>${s.callouts.copies}</b> ${s.callouts.copies === 1 ? 'user' : 'users'}, each with their own buy size and sell rules${s.server.live ? ' — <b>with real SOL</b>' : ' (test mode: nothing is sent)'}?
+              <div style="margin-top:10px;display:flex;gap:8px"><button class="btn danger" id="callout-yes">Yes, buy it</button><button class="btn" id="callout-no">Cancel</button></div></div>` : ''}
+            ${calloutNote ? `<div class="ok-note" style="margin-top:12px">${esc(calloutNote)}</div>` : ''}
+            ${s.callouts.recent.length ? `<div class="dim" style="margin-top:12px;font-size:12.5px">Latest: ${s.callouts.recent.slice(0, 5).map((c) => `<span class="mono">${esc(short(c.mint))}</span> ${esc(ago(c.createdAt))}`).join(' · ')}</div>` : ''}
+          </div>
+        </div>
+        <div class="card">
           <div class="card-head"><h2>License keys<span class="sub">one key = one account · the key is the login</span></h2></div>
           <div class="card-body">
             <form id="new-license" class="inline-form">
@@ -330,6 +349,28 @@ function render() {
 
 function bind() {
   bindTop();
+  $('#callout-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = $('#callout-text').value.trim();
+    const found = [...new Set(text.match(BASE58) ?? [])];
+    if (found.length !== 1) { toast(found.length ? 'Two different addresses: send one coin at a time' : 'No coin address found: paste a pump.fun link or the coin address', true); return; }
+    calloutAsk = { mint: found[0], text }; calloutNote = '';
+    // The question goes after a minute: a card left open does not buy a coin nobody remembers.
+    const asked = calloutAsk;
+    setTimeout(() => { if (calloutAsk === asked) { calloutAsk = null; render(); } }, 60_000);
+    render();
+  });
+  $('#callout-no')?.addEventListener('click', () => { calloutAsk = null; render(); });
+  $('#callout-yes')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    const text = calloutAsk.text;
+    try {
+      const r = await api('POST', '/api/admin/callouts', { text });
+      calloutNote = `Sent ${short(r.mint)}: ${r.copies} ${r.copies === 1 ? 'user' : 'users'} buying now.`;
+    } catch (err) { calloutNote = ''; toast(err.message, true); }
+    calloutAsk = null;
+    await load();
+  });
   $('#new-license').addEventListener('submit', async (e) => {
     e.preventDefault();
     const label = $('#lic-label').value.trim();

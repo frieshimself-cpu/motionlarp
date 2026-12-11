@@ -2,6 +2,7 @@
 // a random token (stored hashed). Mutating calls need the X-Requested-With header (a cross-site form cannot send it).
 // Wallet keys go in once and never come back out.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { parseCallout } from '../callouts.js';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +24,8 @@ export interface AppDeps {
   store: Store;
   engine: Engine;
   executor: Executor;
+  /** True when the address is a token mint on the chain (a callout is refused otherwise); not set in tests. */
+  verifyCoin?: (mint: string) => Promise<boolean>;
   masterKey: string;
   secureCookies: boolean;
   /** Opens /admin. Empty = the admin area is closed. */
@@ -242,6 +245,7 @@ export function createApp(deps: AppDeps): Server {
       settings: deps.owner?.view() ?? {},
       licenses: store.licenses().map((l) => ({ id: l.id, label: l.label, hint: l.hint, feePercent: feePercentOf(l.feeBps), createdAt: l.createdAt, usedAt: l.usedAt, username: l.username, status: l.revoked ? 'revoked' : l.usedBy !== null ? 'active' : 'unused' })),
       users: rows,
+      callouts: { copies: store.countEnabledCalloutCopies(), recent: store.recentCallouts(20) },
       totals: { users: users.length, open: active.length, feesLiveSol: rows.reduce((a, r) => a + r.feesLiveSol, 0), feesTestSol: rows.reduce((a, r) => a + r.feesTestSol, 0) },
     };
   }
@@ -265,6 +269,21 @@ export function createApp(deps: AppDeps): Server {
       return json(res, 200, { ok: true });
     }
     if (path === '/api/admin/state' && method === 'GET') return json(res, 200, adminState());
+    // A coin called out: every user with callouts on buys it, each with their own copy settings.
+    if (path === '/api/admin/callouts' && method === 'POST') {
+      const text = String((await readJson(req)).text ?? '');
+      const mint = parseCallout(text);
+      if (!mint) throw new HttpError(400, 'no coin address found: paste a pump.fun link or the coin address (one coin only)');
+      // A token the owner pasted by mistake (a wallet, a program, USDC) must not be bought for everyone: it has to be a
+      // token mint on the chain.
+      let isCoin = true;
+      try { isCoin = !deps.verifyCoin || (await deps.verifyCoin(mint)); } catch { throw new HttpError(503, 'could not check the coin on the chain right now: try again in a moment'); }
+      if (!isCoin) throw new HttpError(400, 'that address is not a coin (a token mint) on the chain: check it and try again');
+      const id = store.insertCallout({ mint, text, now: Date.now() });
+      const copies = await deps.engine.onCallout(id, mint);
+      if (copies < 0) { store.deleteCallout(id); throw new HttpError(503, 'the server is restarting: send the callout again in a minute'); }
+      return json(res, 200, { ok: true, id, mint, copies });
+    }
 
     if (path === '/api/admin/licenses' && method === 'POST') {
       const b = await readJson(req);
@@ -484,6 +503,8 @@ export function createApp(deps: AppDeps): Server {
     }
 
     // ── copies ──
+    // The latest callouts, for the Callouts tab.
+    if (path === '/api/callouts' && method === 'GET') return json(res, 200, { callouts: store.recentCallouts(20) });
     if (path === '/api/copies' && method === 'POST') {
       const s = validated(await readJson(req));
       refuseSecondCopy(uid, s.leader);
