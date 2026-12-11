@@ -80,7 +80,7 @@ function render() {
       </section>
       ${tab === 'history' ? renderHistory() : renderDash()}
     </main>`;
-  $('#logout').addEventListener('click', async () => { if (!confirm('Log out on this device? You will need your license key to get back in.')) return; await api('POST', '/api/logout').catch(() => {}); state = null; renderAuth(); });
+  $('#logout').addEventListener('click', async () => { await api('POST', '/api/logout').catch(() => {}); state = null; renderAuth(); });
   $$('[data-tab]', app).forEach((b) => b.addEventListener('click', async () => {
     tab = b.dataset.tab;
     if (tab === 'history') history = await api('GET', `/api/history${TZ}`).catch(() => null);
@@ -254,7 +254,6 @@ function bindDash() {
     } catch (err) { toast(err.message, true); el.checked = !el.checked; }
   }));
   $$('[data-sell]', app).forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm('Sell the whole position now?')) return;
     b.disabled = true;
     b.textContent = 'Selling…';
     try { const r = await api('POST', `/api/positions/${b.dataset.sell}/sell`); toast(r?.note ?? 'Sold'); } catch (err) { toast(err.message, true); }
@@ -273,7 +272,6 @@ function bindDash() {
     try { await navigator.clipboard.writeText(state.wallet.pubkey); toast('Address copied'); } catch { toast(state.wallet.pubkey); }
   });
   $('#remove-wallet')?.addEventListener('click', async () => {
-    if (!confirm('Remove this wallet from the site? Your coins and SOL stay in it — only the stored key is deleted.')) return;
     try { await api('DELETE', '/api/wallet'); toast('Wallet removed'); await loadState(); } catch (err) { toast(err.message, true); }
   });
 }
@@ -425,7 +423,6 @@ function openEditor(copy, preset) {
   $('#cancel').addEventListener('click', closeModal);
   $('#cancel-x').addEventListener('click', closeModal);
   $('#delete-copy')?.addEventListener('click', async () => {
-    if (!confirm(`Stop copying ${copy.name}? Open positions keep their sell rules until they close.`)) return;
     try { await api('DELETE', `/api/copies/${copy.id}`); closeModal(); toast('Copy deleted'); await loadState(); } catch (err) { toast(err.message, true); }
   });
   // Wallets this editor has already added from a list that then failed part way, and the nickname they were numbered
@@ -474,8 +471,6 @@ function openEditor(copy, preset) {
       },
     };
     if (bad.length) { $('#form-err').innerHTML = `<div class="err">${esc(bad.join(' · '))}</div>`; return; }
-    // On a live site a new copy, or a changed buy size, is confirmed with the amount in words.
-    if (live && (!copy || body.buySol !== copy.buySol) && !confirm(`The site is live: this buys ${plain(body.buySol)} SOL with your real wallet every time ${leaders.length > 1 ? 'one of these wallets' : body.name || 'this wallet'} buys. Continue?`)) return;
     let done = 0;
     const from = nick === addedAs ? added : 0;
     try {

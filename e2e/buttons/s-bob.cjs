@@ -131,11 +131,11 @@ async function bob(env) {
     await page.locator('#f-buy').fill('0.02');
     const posts = () => page.__api.filter((c) => c.method === 'POST' && /\/api\/copies$/.test(c.url)).length;
     const n0 = posts();
-    planDialog(page, { accept: false });
+    page.__lastDialog = null;
     await ui.submitEditor(page);
     await sleep(500);
-    book.ok('told the site is live: Start copying asks "this buys 0.02 SOL with your real wallet … Continue?"; "Cancel" sends nothing', page.__lastDialog.message === 'The site is live: this buys 0.02 SOL with your real wallet every time this wallet buys. Continue?' && posts() === n0 && (await ui.editorOpen(page)), page.__lastDialog);
-    await ui.closeEditor(page, 'cancel');
+    book.ok('told the site is live: Start copying saves the copy at once, with no confirmation box', !page.__lastDialog && posts() === n0 + 1, page.__lastDialog);
+    if (await ui.editorOpen(page)) await ui.closeEditor(page, 'cancel');
     await page.unroute('**/api/state*');
     await sleep(3400);
     d = await ui.readDash(page);

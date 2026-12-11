@@ -354,10 +354,9 @@ function bind() {
   const licOf = (id) => state.licenses.find((x) => x.id === id);
   const keyFor = (id) => (licOf(id) ? `the key for ${licOf(id).label}` : 'this key');
   const userCalled = (id) => state.users.find((x) => x.id === id)?.username ?? 'this user';
-  act('[data-revoke]', 'revoke', async (id) => { if (confirm(`Revoke ${keyFor(id)}? Its user is locked out and gets no new copies; open positions still sell by their rules.`)) await api('PUT', `/api/admin/licenses/${id}`, { revoked: true }); });
+  act('[data-revoke]', 'revoke', async (id) => { await api('PUT', `/api/admin/licenses/${id}`, { revoked: true }); });
   act('[data-reissue]', 'reissue', async (id) => {
     const l = state.licenses.find((x) => x.id === id);
-    if (!confirm(`Make a new key for ${l ? l.label : 'this account'}? The old key stops working.`)) return;
     const r = await api('POST', `/api/admin/licenses/${id}/reissue`);
     newKey = { key: r.key, label: l?.label ?? '' };
   });
@@ -367,7 +366,7 @@ function bind() {
     newKey = { key: r.key, label: u?.username ?? '' };
   });
   act('[data-restore]', 'restore', (id) => api('PUT', `/api/admin/licenses/${id}`, { revoked: false }));
-  act('[data-delete]', 'delete', async (id) => { if (confirm(licOf(id) ? `Delete the unused key for ${licOf(id).label}?` : 'Delete this unused key?')) await api('DELETE', `/api/admin/licenses/${id}`); });
+  act('[data-delete]', 'delete', async (id) => { await api('DELETE', `/api/admin/licenses/${id}`); });
   act('[data-fee]', 'fee', async (id) => {
     const v = prompt(`Fee of ${keyFor(id)}, in % (leave empty to use the default fee):`, '');
     if (v === null) return;
@@ -376,11 +375,10 @@ function bind() {
     if (t !== '' && !/^\d*\.?\d+$/.test(t)) { alert(`"${v}" is not a number: nothing was changed.`); return; }
     await api('PUT', `/api/admin/licenses/${id}`, { feePercent: t === '' ? null : Number(t) });
   });
-  act('[data-disable]', 'disable', async (id) => { if (confirm(`Disable ${userCalled(id)}? They are logged out and get no new copies.`)) await api('PUT', `/api/admin/users/${id}`, { disabled: true }); });
+  act('[data-disable]', 'disable', async (id) => { await api('PUT', `/api/admin/users/${id}`, { disabled: true }); });
   act('[data-enable]', 'enable', (id) => api('PUT', `/api/admin/users/${id}`, { disabled: false }));
 
   $('#set-live').addEventListener('change', (e) => {
-    if (e.target.checked && !confirm('Turn live trading ON? Every enabled copy on the site will then buy and sell with real SOL.')) e.target.checked = false;
     $('#live-text').textContent = e.target.checked ? 'Live trading will be ON after saving' : 'Test mode';
   });
   $('#settings').addEventListener('submit', async (e) => {
