@@ -117,6 +117,8 @@ describe('a callout bought by the users who have callouts on', () => {
     expect(started).toBe(2);
     expect(ex.buys.map((x) => [x.lamports, x.slippagePct, x.tipSol]).sort()).toEqual([[SOL / 2n, 30, 0], [2n * SOL, 80, 0.003]].sort());
     expect(store.activePositions(a)[0]).toMatchObject({ status: 'open', mint: MINT, costLamports: SOL / 2n });
+    expect(store.events(a).map((e) => e.message).join('|')).toMatch(/Bought .* — called out/);
+    expect(store.events(a).map((e) => e.message).join('|')).not.toMatch(/they bought/);
     expect(store.activePositions(b)[0]).toMatchObject({ status: 'open', mint: MINT, costLamports: 2n * SOL });
   });
   it('skips a paused copy, a disabled user, a user with no wallet, and says why in their feed', async () => {

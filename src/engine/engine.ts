@@ -471,7 +471,7 @@ export class Engine {
       // (booked: a feed line that cannot be written must not undo it)
       this.quietly('the feed line of a buy', () => store.addEvent({
         userId: copy.userId, copyId: copy.id, kind: 'buy',
-        message: `Bought ${fmtSol(fill.lamports)} of ${label} — they bought ${fmtSol(t.solLamports)}${copyMs !== null && !fill.simulated ? ` · sent ${copyMs} ms after their trade was seen` : ''}${fill.simulated ? ' (test)' : ''}`,
+        message: `Bought ${fmtSol(fill.lamports)} of ${label} — ${t.leader === CALLOUT_LEADER ? 'called out' : `they bought ${fmtSol(t.solLamports)}`}${copyMs !== null && !fill.simulated ? ` · sent ${copyMs} ms after ${t.leader === CALLOUT_LEADER ? 'the callout' : 'their trade was seen'}` : ''}${fill.simulated ? ' (test)' : ''}`,
         mint: t.mint, signature: fill.simulated ? null : fill.signature,
       }));
     } catch (err) {
