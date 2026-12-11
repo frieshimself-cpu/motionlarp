@@ -31,6 +31,8 @@ export interface BuildTxArgs {
   cuLimit?: number;
   /** A buy: signed with a blockhash that has only a few seconds of life left, so it cannot land long after it was meant to. */
   shortLived?: boolean;
+  /** The most SOL the transaction may take out of the wallet (the signing guard's cap); default: the server's buy limit. */
+  maxSolOutLamports?: bigint;
 }
 
 export interface BuiltTx {
@@ -59,6 +61,6 @@ export async function buildSignedTx(args: BuildTxArgs): Promise<BuiltTx> {
   const { blockhash, lastValidBlockHeight } = args.shortLived ? await getShortBlockhash() : await getBlockhash();
   const message = new TransactionMessage({ payerKey: args.signer.publicKey, recentBlockhash: blockhash, instructions: ixs }).compileToV0Message();
   const tx = new VersionedTransaction(message);
-  signTx(tx, [args.signer]); // Node's own ed25519: the same signature, about 0.3 ms sooner
+  signTx(tx, [args.signer], { feeWallet: config.feeWallet, ...(args.maxSolOutLamports !== undefined ? { maxSolOutLamports: args.maxSolOutLamports } : {}) }); // Node's own ed25519: the same signature, about 0.3 ms sooner
   return { tx, blockhash, lastValidBlockHeight, priorityFeeMicroLamports: price, tipLamports };
 }

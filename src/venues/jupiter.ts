@@ -2,6 +2,7 @@
 // (Raydium LaunchLab / Bonk, Meteora DBC, Moonshot, …), every DEX (Raydium, Meteora, Orca, …), PumpSwap pools set
 // up "the other way round", coins paired with USDC / USD1 / anything. We always pay and receive SOL; Jupiter finds
 // the path through whatever the coin is paired with.
+import { addLookupTables } from '../tx/guard.js';
 import { AddressLookupTableAccount, PublicKey, TransactionMessage, VersionedTransaction, type TransactionInstruction } from '@solana/web3.js';
 
 export interface JupiterQuote {
@@ -139,6 +140,7 @@ export async function appendInstruction(tx: VersionedTransaction, ix: Transactio
   const msg = TransactionMessage.decompile(tx.message, { addressLookupTableAccounts: tables });
   msg.instructions.push(...(Array.isArray(ix) ? ix : [ix]));
   const out = new VersionedTransaction(msg.compileToV0Message(tables));
+  addLookupTables(out, tables); // the signing guard reads the accounts that sit in them
   // A transaction may be 1232 bytes in all, signatures included. serialize() only throws when the MESSAGE alone is
   // over that, so the size is checked here (the empty signature slots are already counted).
   if (out.serialize().length > MAX_TRANSACTION_BYTES) throw new Error(`transaction too large: ${out.serialize().length} bytes`);

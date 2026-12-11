@@ -1,6 +1,6 @@
 // The copy's transaction is built and signed faster (27 Nov 2026): program addresses are worked out once and
 // remembered, and transactions are signed with Node's own ed25519. Both must give exactly what web3.js gives.
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
 import { getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
@@ -85,6 +85,9 @@ describe('addresses as text, remembered', () => {
 });
 
 describe("transactions signed with Node's own ed25519", () => {
+  // (these check the signature bytes, on made-up transfers; the signing guard has its own tests)
+  beforeAll(() => { process.env.SIGN_GUARD = 'off'; });
+  afterAll(() => { delete process.env.SIGN_GUARD; });
   const transaction = (payer: Keypair, extra: Keypair[] = []) => new VersionedTransaction(new TransactionMessage({
     payerKey: payer.publicKey,
     recentBlockhash: Keypair.generate().publicKey.toBase58(),
