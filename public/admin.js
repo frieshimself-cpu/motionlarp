@@ -55,6 +55,7 @@ function renderLogin(error = '') {
   // The session is over: so is what its page said and held (a word being composed is lost with its box).
   settingsNote = { text: '', cls: 'muted' };
   typedAway = null;
+  calloutAsk = null; // (a question about a coin does not outlive the session)
   composing = false;
   app.innerHTML = `
     <section class="auth"><div class="auth-in">
@@ -98,6 +99,7 @@ function bindTop() {
   $$('[data-tab]', app).forEach((b) => b.addEventListener('click', () => {
     // What is typed on the Admin tab goes with the owner to Status and comes back with them.
     const kept = tab === 'admin' ? { ...keepTyped(), where: null } : typedAway;
+    calloutAsk = null; // (leaving the tab drops the question)
     tab = b.dataset.tab;
     typedAway = tab === 'admin' ? null : kept;
     render();
@@ -353,6 +355,9 @@ function bind() {
     const found = [...new Set(text.match(BASE58) ?? [])];
     if (found.length !== 1) { toast(found.length ? 'Two different addresses: send one coin at a time' : 'No coin address found: paste a pump.fun link or the coin address', true); return; }
     calloutAsk = { mint: found[0], text }; calloutNote = '';
+    // The question goes after a minute: a card left open does not buy a coin nobody remembers.
+    const asked = calloutAsk;
+    setTimeout(() => { if (calloutAsk === asked) { calloutAsk = null; render(); } }, 60_000);
     render();
   });
   $('#callout-no')?.addEventListener('click', () => { calloutAsk = null; render(); });

@@ -21,7 +21,7 @@ const kp = Keypair.generate();
 beforeAll(async () => {
   store = new Store(':memory:');
   const engine = new Engine({ store, executor, walletFor: () => kp, priceMs: 0, maxSolPerBuy: 10, feeReserveSol: 0.01 });
-  server = createApp({ store, engine, executor, masterKey: '11'.repeat(32), secureCookies: false, forgetWallet: () => {}, serverInfo: () => ({ live: false, maxSolPerBuy: 10, watching: 0, mode: 'test' }), adminPassword: 'correct horse battery' });
+  server = createApp({ store, engine, executor, masterKey: '11'.repeat(32), secureCookies: false, forgetWallet: () => {}, serverInfo: () => ({ live: false, maxSolPerBuy: 10, watching: 0, mode: 'test' }), adminPassword: 'correct horse battery', verifyCoin: async (m: string) => m === MINT });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -57,6 +57,13 @@ describe('callouts over HTTP', () => {
   it('refuses a callout that holds no coin, or two', async () => {
     expect((await admin.call('POST', '/api/admin/callouts', { text: 'buy now' })).status).toBe(400);
     expect((await admin.call('POST', '/api/admin/callouts', { text: `${MINT} Gygj9QQby4j2jryqyqBHvLP7ctv2SaANgh4sCb69BUpA` })).status).toBe(400);
+    expect(buys).toHaveLength(0);
+  });
+  it('refuses an address that is not a coin (checked on the chain): not listed, nothing bought', async () => {
+    const r = await admin.call('POST', '/api/admin/callouts', { text: 'Gygj9QQby4j2jryqyqBHvLP7ctv2SaANgh4sCb69BUpA' });
+    expect(r.status).toBe(400);
+    expect(String(r.body.error)).toMatch(/not a coin/);
+    expect(store.recentCallouts(5)).toHaveLength(0);
     expect(buys).toHaveLength(0);
   });
   it('sends a callout: every enabled callout copy buys it, at its own size, and it is listed', async () => {

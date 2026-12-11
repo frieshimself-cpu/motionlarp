@@ -24,6 +24,8 @@ export interface AppDeps {
   store: Store;
   engine: Engine;
   executor: Executor;
+  /** True when the address is a token mint on the chain (a callout is refused otherwise); not set in tests. */
+  verifyCoin?: (mint: string) => Promise<boolean>;
   masterKey: string;
   secureCookies: boolean;
   /** Opens /admin. Empty = the admin area is closed. */
@@ -270,8 +272,14 @@ export function createApp(deps: AppDeps): Server {
       const text = String((await readJson(req)).text ?? '');
       const mint = parseCallout(text);
       if (!mint) throw new HttpError(400, 'no coin address found: paste a pump.fun link or the coin address (one coin only)');
+      // A token the owner pasted by mistake (a wallet, a program, USDC) must not be bought for everyone: it has to be a
+      // token mint on the chain.
+      let isCoin = true;
+      try { isCoin = !deps.verifyCoin || (await deps.verifyCoin(mint)); } catch { throw new HttpError(503, 'could not check the coin on the chain right now: try again in a moment'); }
+      if (!isCoin) throw new HttpError(400, 'that address is not a coin (a token mint) on the chain: check it and try again');
       const id = store.insertCallout({ mint, text, now: Date.now() });
       const copies = await deps.engine.onCallout(id, mint);
+      if (copies < 0) { store.deleteCallout(id); throw new HttpError(503, 'the server is restarting: send the callout again in a minute'); }
       return json(res, 200, { ok: true, id, mint, copies });
     }
 

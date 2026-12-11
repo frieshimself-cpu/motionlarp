@@ -51,7 +51,9 @@ function render() {
   const s = state;
   // Real and test kept apart here too: the real positions' profit, the test ones' beside it.
   const open = openPnl(s.positions);
-  const activeCopies = s.copies.filter((c) => c.enabled).length;
+  // (callouts have their own tab: the count is of the copies of wallets)
+  const wallets = s.copies.filter((c) => c.leader !== CALLOUT);
+  const activeCopies = wallets.filter((c) => c.enabled).length;
   // Profit cards show real trades once there are any; until then, test trades (labelled).
   const mode = s.pnl.primary;
   const main = s.pnl[mode];
@@ -79,7 +81,7 @@ function render() {
         <div class="card stat"><div class="label">Wallet balance</div><div class="value">${s.wallet && s.wallet.sol !== null && s.wallet.sol !== undefined ? `${fmtSol(s.wallet.sol, 3)} <small>SOL</small>` : '—'}</div><div class="foot">${s.wallet ? esc(short(s.wallet.pubkey)) : 'no wallet yet'}</div></div>
         <div class="card stat"><div class="label">Profit today${tag}</div><div class="value ${cls(main.todaySol)}">${signed(main.todaySol, 3)} <small>SOL</small></div><div class="foot">last 7 days <span class="${cls(main.weekSol)}">${signed(main.weekSol, 3)}</span>${otherNote(other.todaySol) ? ` · ${otherNote(other.todaySol)}` : ''}</div></div>
         <div class="card stat"><div class="label">Profit all time${tag}</div><div class="value ${cls(main.allSol)}">${signed(main.allSol, 3)} <small>SOL</small></div><div class="foot">${main.trades} trades · ${winRate}${otherNote(other.allSol) ? ` · ${otherNote(other.allSol)}` : ''}</div></div>
-        <div class="card stat"><div class="label">Open positions${open.test ? ' <span class="tag off">test</span>' : ''}</div><div class="value">${s.positions.length}</div><div class="foot"><span class="${cls(open.sol)}">${signed(open.sol)} SOL</span> unrealized${open.testSol !== null ? ` · test: ${signed(open.testSol)}` : ''} · copying ${activeCopies} of ${s.copies.length}</div></div>
+        <div class="card stat"><div class="label">Open positions${open.test ? ' <span class="tag off">test</span>' : ''}</div><div class="value">${s.positions.length}</div><div class="foot"><span class="${cls(open.sol)}">${signed(open.sol)} SOL</span> unrealized${open.testSol !== null ? ` · test: ${signed(open.testSol)}` : ''} · copying ${activeCopies} of ${wallets.length}</div></div>
       </section>
       ${tab === 'history' ? renderHistory() : tab === 'callouts' ? renderCallouts() : renderDash()}
     </main>`;

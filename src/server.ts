@@ -1,8 +1,9 @@
 // The process: website + API, the leader watcher, the copy engine's clock. One per server.
-import { Keypair } from '@solana/web3.js';
+import { Keypair, PublicKey } from '@solana/web3.js';
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import { canSendLive, laneStats } from './tx/send.js';
 import { config } from './config.js';
-import { startBlockhashRefresher, stopBlockhashRefresher } from './chain/connection.js';
+import { getConnection, startBlockhashRefresher, stopBlockhashRefresher } from './chain/connection.js';
 import { decryptSecret } from './crypto.js';
 import { Engine } from './engine/engine.js';
 import { ChainExecutor } from './engine/executor.js';
@@ -110,6 +111,11 @@ async function runChecks() {
 }
 const app = createApp({
   store, engine, executor, masterKey: config.masterKey, secureCookies: config.secureCookies,
+  verifyCoin: async (mint) => {
+    const info = await getConnection().getAccountInfo(new PublicKey(mint), 'processed');
+    // a token mint: owned by the Token or Token-2022 program, with a mint account's data
+    return !!info && (info.owner.equals(TOKEN_PROGRAM_ID) || info.owner.equals(TOKEN_2022_PROGRAM_ID)) && info.data.length >= 82;
+  },
   adminPassword: config.adminPassword,
   brand: config.brand,
   owner: {

@@ -283,14 +283,14 @@ export class Engine {
   /**
    * A coin called out by the owner: bought by every enabled callout copy, each with its own settings (the same buy
    * path as a copied wallet's buy, from the coin's address alone). `calloutId` makes one callout one transaction: the
-   * same callout arriving twice is acted on once. Returns how many copies took it up.
+   * same callout arriving twice is acted on once. Returns how many positions it opened (-1: the server is stopping).
    */
   async onCallout(calloutId: number, mint: string): Promise<number> {
-    if (this.stopped) return 0;
-    const audience = this.deps.store.enabledCopiesForLeader(CALLOUT_LEADER).length;
+    if (this.stopped) return -1;
     const t: LeaderTrade = { signature: `callout-${calloutId}`, leader: CALLOUT_LEADER, mint, side: 'buy', solLamports: 0n, tokenAmount: 0n, tokensBefore: 0n, tokensAfter: 0n, venue: 'other', slot: 0, blockTime: null, heardAt: Date.now() };
     await this.onLeaderTrade(t);
-    return audience;
+    // (the positions really opened: a user with no wallet, one already holding the coin, a paused copy buy nothing)
+    return this.deps.store.countPositionsWithSig(t.signature);
   }
 
   /** SOL balance from memory when it is under a minute old (keepBalancesFresh() renews it every few seconds, and each
@@ -350,7 +350,7 @@ export class Engine {
   async keepBalancesFresh(): Promise<void> {
     const { store } = this.deps;
     const owners = new Set<string>();
-    for (const leader of store.watchedLeaders()) {
+    for (const leader of new Set([...store.watchedLeaders(), CALLOUT_LEADER])) {
       for (const copy of store.enabledCopiesForLeader(leader)) {
         const w = this.deps.walletFor(copy.userId);
         if (w) owners.add(w.publicKey.toBase58());

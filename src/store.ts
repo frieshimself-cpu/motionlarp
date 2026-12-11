@@ -562,6 +562,13 @@ export class Store {
   insertCallout(c: { mint: string; text: string; now: number }): number {
     return this.run('INSERT INTO callouts (mint, text, created_at) VALUES (?, ?, ?)', c.mint, c.text.slice(0, 300), c.now).lastInsertRowid;
   }
+  /** Positions opened for one callout (its signature is on each). */
+  countPositionsWithSig(sig: string): number {
+    return num(this.get('SELECT COUNT(*) AS n FROM positions WHERE leader_sig = ?', sig)?.n);
+  }
+  deleteCallout(id: number): void {
+    this.run('DELETE FROM callouts WHERE id = ?', id);
+  }
   /** How many callout copies are on (a coin called out is bought by each of them). */
   countEnabledCalloutCopies(): number {
     return this.enabledCopiesForLeader(CALLOUT_LEADER).length;

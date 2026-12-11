@@ -68,6 +68,11 @@ describe('reading a callout', () => {
     expect(parseCallout(`${MINT} ${OTHER}`)).toBeNull(); // which one?
     expect(parseCallout('0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl')).toBeNull(); // characters base58 does not have
   });
+  it('refuses well-known tokens that are not new coins, and an address with letters glued on', () => {
+    for (const a of ['USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmJB', 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn', 'mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So', 'bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1', '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo', 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4']) expect(parseCallout(a)).toBeNull();
+    expect(parseCallout(`${MINT}abcdef`)).toBeNull(); // a longer string: not this address
+    expect(parseCallout(`x${MINT}`)).toBeNull();
+  });
   it('takes the same address twice as one', () => {
     expect(parseCallout(`${MINT} ${MINT}`)).toBe(MINT);
   });
@@ -127,7 +132,7 @@ describe('a callout bought by the users who have callouts on', () => {
     store.setUserDisabled?.(paused, true);
     const started = await engine.onCallout(1, MINT);
     await engine.idle();
-    expect(started).toBe(2); // paused is not counted; nowallet is started and skipped with its reason
+    expect(started).toBe(1); // the paused copy and the user with no wallet bought nothing (the latter says why)
     expect(ex.buys).toHaveLength(1);
     expect(store.events(nowallet).map((e) => e.message).join('|')).toMatch(/no wallet imported/);
   });
@@ -183,6 +188,30 @@ describe('a callout bought by the users who have callouts on', () => {
     await engine.onCallout(1, MINT); await engine.idle();
     expect(ex.buys).toHaveLength(0);
     expect(store.events(a)[0]!.message).toMatch(/above the server limit/);
+  });
+});
+
+describe('how many bought, and what keeps their wallets ready', () => {
+  it('counts the positions really opened, not the copies that were asked', async () => {
+    const ok = user('ok'); const none = user('none', false); const held = user('held');
+    calloutCopy(ok); calloutCopy(none); calloutCopy(held);
+    await engine.onCallout(1, OTHER); await engine.idle(); // `held` buys OTHER first
+    ex.buys.length = 0;
+    store.activePositions(held).forEach((p) => store.updatePosition(p.id, { status: 'open' }));
+    expect(await engine.onCallout(2, MINT)).toBe(2);
+  });
+  it('says so when the server is stopping, so nothing is sent as if it bought', async () => {
+    const a = user('alice'); calloutCopy(a);
+    engine.stop();
+    expect(await engine.onCallout(1, MINT)).toBe(-1);
+    expect(ex.buys).toHaveLength(0);
+  });
+  it('keeps the SOL balance of a user who has only callouts ready, like any copy', async () => {
+    const a = user('alice'); calloutCopy(a);
+    let reads = 0;
+    ex.solBalance = async () => { reads++; return 10n * SOL; };
+    await engine.keepBalancesFresh();
+    expect(reads).toBe(1);
   });
 });
 
