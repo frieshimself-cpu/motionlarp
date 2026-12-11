@@ -39,11 +39,11 @@ describe('what is signed', () => {
     expect(() => guard([...budget(), program(PUMPSWAP), createCloseAccountInstruction(getAssociatedTokenAddressSync(MINT, me, true), me, me)])).not.toThrow();
   });
   it('a Jupiter swap: wrap SOL into our own wrapped-SOL account, sync, swap, close it back to the wallet', () => {
-    expect(() => guard([...budget(), createAssociatedTokenAccountIdempotentInstruction(me, wsolAta, me, NATIVE_MINT), SystemProgram.transfer({ fromPubkey: me, toPubkey: wsolAta, lamports: 7_000_000_000 }), createSyncNativeInstruction(wsolAta), program(JUPITER), createCloseAccountInstruction(wsolAta, me, me)])).not.toThrow();
+    expect(() => assertSafeToSign(tx([...budget(), createAssociatedTokenAccountIdempotentInstruction(me, wsolAta, me, NATIVE_MINT), SystemProgram.transfer({ fromPubkey: me, toPubkey: wsolAta, lamports: 7_000_000_000 }), createSyncNativeInstruction(wsolAta), jupRoute(), createCloseAccountInstruction(wsolAta, me, me)]), me, { ...ALLOWED, maxSolOutLamports: 8_000_000_000n })).not.toThrow();
   });
   it('a temporary wrapped-SOL account made in the transaction, owned by the wallet', () => {
     const temp = Keypair.generate().publicKey;
-    expect(() => guard([...budget(), SystemProgram.createAccount({ fromPubkey: me, newAccountPubkey: temp, lamports: 7_002_039_280, space: 165, programId: TOKEN_PROGRAM_ID }), createInitializeAccount3Instruction(temp, NATIVE_MINT, me), program(JUPITER), createCloseAccountInstruction(temp, me, me)])).not.toThrow();
+    expect(() => assertSafeToSign(tx([...budget(), SystemProgram.createAccount({ fromPubkey: me, newAccountPubkey: temp, lamports: 7_002_039_280, space: 165, programId: TOKEN_PROGRAM_ID }), createInitializeAccount3Instruction(temp, NATIVE_MINT, me), jupRoute(), createCloseAccountInstruction(temp, me, me)]), me, { ...ALLOWED, maxSolOutLamports: 8_000_000_000n })).not.toThrow();
   });
 });
 
@@ -108,3 +108,115 @@ describe('the guard stands in front of the signature', () => {
     expect((performance.now() - t0) / 2000).toBeLessThan(0.1); // under 0.1 ms each
   });
 });
+
+// ── the second round (from the independent review of the guard) ──────────────────────────────────────────────────────
+import { createHash } from 'node:crypto';
+import { addLookupTables } from '../src/tx/guard.js';
+
+const disc = (name: string) => createHash('sha256').update(`global:${name}`).digest().subarray(0, 8);
+const ata = (mint: PublicKey, owner = me, tp = TOKEN_PROGRAM_ID) => getAssociatedTokenAddressSync(mint, owner, true, tp);
+const meta = (pubkey: PublicKey, isSigner = false, isWritable = true) => ({ pubkey, isSigner, isWritable });
+/** A Jupiter `route` instruction (the accounts and data layout of its IDL): who signs, where the output goes, the fee. */
+function jupRoute(over: { authority?: PublicKey; dest?: PublicKey; feeAccount?: PublicKey; platformFeeBps?: number; name?: string } = {}) {
+  const data = Buffer.concat([disc(over.name ?? 'route'), Buffer.alloc(8), Buffer.from([over.platformFeeBps ?? 0])]);
+  return new TransactionInstruction({ programId: JUPITER, data, keys: [
+    meta(TOKEN_PROGRAM_ID, false, false), meta(over.authority ?? me, true), meta(wsolAta), meta(over.dest ?? ata(MINT)), meta(JUPITER, false, false),
+    meta(MINT, false, false), meta(over.feeAccount ?? JUPITER, false, false), meta(Keypair.generate().publicKey, false, false), meta(JUPITER, false, false),
+  ] });
+}
+function jupShared(over: { authority?: PublicKey; dest?: PublicKey; platformFeeBps?: number } = {}) {
+  const data = Buffer.concat([disc('shared_accounts_route'), Buffer.alloc(8), Buffer.from([over.platformFeeBps ?? 0])]);
+  return new TransactionInstruction({ programId: JUPITER, data, keys: [
+    meta(TOKEN_PROGRAM_ID, false, false), meta(Keypair.generate().publicKey, false, false), meta(over.authority ?? me, true), meta(wsolAta), meta(Keypair.generate().publicKey), meta(Keypair.generate().publicKey),
+    meta(over.dest ?? ata(MINT)), meta(NATIVE_MINT, false, false), meta(MINT, false, false), meta(JUPITER, false, false), meta(TOKEN_2022_PROGRAM_ID, false, false), meta(Keypair.generate().publicKey, false, false), meta(JUPITER, false, false),
+  ] });
+}
+
+describe('Jupiter: the output goes to the wallet', () => {
+  const wrap = (sol: number) => [...budget(), createAssociatedTokenAccountIdempotentInstruction(me, wsolAta, me, NATIVE_MINT), SystemProgram.transfer({ fromPubkey: me, toPubkey: wsolAta, lamports: sol }), createSyncNativeInstruction(wsolAta)];
+  it('a route into the wallet\'s own account passes, in both layouts', () => {
+    expect(() => guard([...wrap(1_000_000_000), jupRoute()])).not.toThrow();
+    expect(() => guard([...wrap(1_000_000_000), jupShared()])).not.toThrow();
+  });
+  it('a route into anyone else\'s account is refused (the wallet wrapped its SOL, then it swapped out to the attacker)', () => {
+    refusedWith([...wrap(9_000_000_000), jupRoute({ dest: ata(MINT, attacker) })], /output goes to/);
+    refusedWith([...wrap(9_000_000_000), jupShared({ dest: ata(MINT, attacker) })], /output goes to/);
+  });
+  it('a route signed for another authority, with a platform fee, or of a kind this server does not use, is refused', () => {
+    refusedWith([jupRoute({ authority: attacker })], /authority/);
+    refusedWith([jupRoute({ platformFeeBps: 100, feeAccount: ata(MINT, attacker) })], /platform fee/);
+    refusedWith([jupRoute({ name: 'set_token_ledger' })], /Jupiter instruction/);
+    refusedWith([new TransactionInstruction({ programId: JUPITER, keys: [meta(me, true)], data: Buffer.from([1, 2, 3]) })], /Jupiter instruction/);
+  });
+});
+
+describe('what leaves the wallet in one transaction', () => {
+  it('SOL moved out beyond what the trade was meant to spend is refused, however it is sent', () => {
+    const t = tx([...budget(), createAssociatedTokenAccountIdempotentInstruction(me, wsolAta, me, NATIVE_MINT), SystemProgram.transfer({ fromPubkey: me, toPubkey: wsolAta, lamports: 9_000_000_000 })]);
+    expect(() => assertSafeToSign(t, me, { ...ALLOWED, maxSolOutLamports: 10_000_000_000n })).not.toThrow();
+    expect(() => assertSafeToSign(t, me, { ...ALLOWED, maxSolOutLamports: 1_000_000_000n })).toThrow(/more SOL than the trade/);
+  });
+  it('an absurd priority fee counts too (a price of 1e12 micro-lamports per unit)', () => {
+    const t = tx([ComputeBudgetProgram.setComputeUnitLimit({ units: 120_000 }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1_000_000_000_000n }), program(PUMP)]);
+    expect(() => assertSafeToSign(t, me, { ...ALLOWED, maxSolOutLamports: 1_000_000_000n })).toThrow(/more SOL than the trade/);
+    const ok = tx([ComputeBudgetProgram.setComputeUnitLimit({ units: 120_000 }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 8_333_333n }), program(PUMP)]);
+    expect(() => assertSafeToSign(ok, me, { ...ALLOWED, maxSolOutLamports: 1_000_000_000n })).not.toThrow();
+  });
+  it('without a stated amount the server\'s own limit per buy (plus fees) is the cap', () => {
+    const big = tx([SystemProgram.transfer({ fromPubkey: me, toPubkey: TIP, lamports: 500_000_000_000 })]);
+    expect(() => assertSafeToSign(big, me, ALLOWED)).toThrow(/more SOL than the trade/);
+  });
+});
+
+describe('accounts made for the wallet', () => {
+  it('an associated token account is created for the wallet, by the wallet, with a real token program', () => {
+    expect(() => guard([createAssociatedTokenAccountIdempotentInstruction(me, ata(MINT), me, MINT)])).not.toThrow();
+  });
+  it('one owned by someone else, one with a program of the attacker\'s, and "recover nested" are refused', () => {
+    refusedWith([createAssociatedTokenAccountIdempotentInstruction(me, ata(MINT, attacker), attacker, MINT)], /associated token account/);
+    refusedWith([createAssociatedTokenAccountIdempotentInstruction(me, ata(MINT), me, MINT, attacker)], /associated token account/);
+    refusedWith([new TransactionInstruction({ programId: new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'), data: Buffer.from([2]), keys: [meta(ata(MINT)), meta(MINT, false, false), meta(ata(MINT, attacker)), meta(attacker), meta(MINT, false, false), meta(me, true), meta(TOKEN_PROGRAM_ID, false, false)] })], /associated token account/);
+  });
+  it('an account made with a seed is only ever a token account set up for the wallet', () => {
+    const base = me;
+    const seeded = (owner: PublicKey) => SystemProgram.createAccountWithSeed({ fromPubkey: me, basePubkey: base, seed: 'wsol', newAccountPubkey: Keypair.generate().publicKey, lamports: 2_000_000, space: 165, programId: owner });
+    refusedWith([seeded(attacker)], /funds a new account/);
+  });
+  it('malformed instruction data is a refusal, not a crash', () => {
+    const bad = new TransactionInstruction({ programId: SystemProgram.programId, keys: [meta(me, true), meta(attacker)], data: Buffer.concat([Buffer.from([3, 0, 0, 0]), Buffer.alloc(32), Buffer.from([255, 255, 255, 255, 255, 255, 255, 127])]) });
+    expect(() => guard([bad])).toThrow(UnsafeTransactionError);
+  });
+});
+
+describe('lookup tables', () => {
+  const table = (addresses: PublicKey[]) => ({ key: Keypair.generate().publicKey, state: { deactivationSlot: 0xffffffffffffffffn, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, authority: undefined, addresses }, isActive: () => true }) as unknown as AddressLookupTableAccount;
+  it('a fee or tip account that sits in one of the tables the transaction was built with is still checked, and passes', () => {
+    const t = table([feeWallet, TIP]);
+    const built = tx([...budget(), program(PUMP), SystemProgram.transfer({ fromPubkey: me, toPubkey: feeWallet, lamports: 1 }), SystemProgram.transfer({ fromPubkey: me, toPubkey: TIP, lamports: 1 })], [t]);
+    expect(() => assertSafeToSign(built, me, ALLOWED)).toThrow(/lookup table/); // unknown tables: not checkable
+    addLookupTables(built, [t]);
+    expect(() => assertSafeToSign(built, me, ALLOWED)).not.toThrow();
+  });
+  it('an attacker\'s account in a table is resolved and refused', () => {
+    const t = table([attacker]);
+    const built = tx([SystemProgram.transfer({ fromPubkey: me, toPubkey: attacker, lamports: 1 })], [t]);
+    addLookupTables(built, [t]);
+    expect(() => assertSafeToSign(built, me, ALLOWED)).toThrow(/sends SOL to/);
+  });
+});
+
+describe('log mode', () => {
+  it('only logs what it would refuse, malformed instructions included, and signs', () => {
+    process.env.SIGN_GUARD = 'log';
+    try {
+      const bad = tx([SystemProgram.transfer({ fromPubkey: me, toPubkey: attacker, lamports: 1 })]);
+      signTx(bad, [wallet], ALLOWED);
+      expect(bad.signatures[0]!.some((b) => b !== 0)).toBe(true);
+    } finally { delete process.env.SIGN_GUARD; }
+  });
+});
+
+function refusedWith(ixs: TransactionInstruction[], why: RegExp) {
+  expect(() => guard(ixs)).toThrow(UnsafeTransactionError);
+  expect(() => guard(ixs)).toThrow(why);
+}

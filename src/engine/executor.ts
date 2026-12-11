@@ -22,6 +22,7 @@ import { feeLamports, withFee } from '../fee.js';
 import { confirmSignature } from '../tx/confirm.js';
 import { canSendLive, resend, sendTransaction, signatureOf } from '../tx/send.js';
 import { signTx } from '../tx/sign.js';
+import { addLookupTables } from '../tx/guard.js';
 import { rememberAddressText, rememberProgramAddresses } from '../chain/pda.js';
 import { programError } from '../tx/errors.js';
 import { tipAccount, tipInstruction, tipLamports, tipRoute } from '../tx/tip.js';
@@ -370,7 +371,7 @@ export class ChainExecutor implements Executor {
     const curve: CurveHint = { virtualTokenReserves: 1_073_000_000_000_000n, virtualQuoteReserves: 30_000_000_000n, realTokenReserves: 793_100_000_000_000n, realQuoteReserves: 0n, creator: wallet.publicKey.toBase58(), mayhem: false, cashback: false, tokenProgram: tokenProgram.toBase58() };
     const built = await this.pf.curve.buildBuy({ pool, user: wallet.publicKey, lamportsIn: 10_000_000n, slippagePct: 100, curve });
     const ixs = withFee(built.instructions, wallet.publicKey, 10_000_000n, 0, config.feeWallet);
-    const tx = await this.nativeTx({ wallet, mint: mint.toBase58(), slippagePct: 100, priorityFeeSol: 0.001, tipSol: 0.005, live: true, feeBps: 0 }, ixs.instructions, true);
+    const tx = await this.nativeTx({ wallet, mint: mint.toBase58(), slippagePct: 100, priorityFeeSol: 0.001, tipSol: 0.005, live: true, feeBps: 0 }, ixs.instructions, true, 10_000_000n);
     signatureOf(tx.tx);
   }
 
@@ -410,15 +411,22 @@ export class ChainExecutor implements Executor {
     return 5_000n + BigInt(Math.round(Math.max(0, req.priorityFeeSol) * 1e9)) + this.tip(req);
   }
 
+  /** The most SOL one buy transaction may take out of the wallet (src/tx/guard.ts): the amount, our fee (up to a fifth
+   *  more), the costs, and room for the rent of the coin's account. A transaction asking for more is not signed. */
+  private solOutCap(req: TradeRequest, spend: bigint): bigint {
+    return spend + spend / 5n + this.txCost(req) + 10_000_000n;
+  }
+
   /** The tip this request carries, in lamports (0 when unset or under the route's minimum). */
   private tip(req: TradeRequest): bigint {
     return tipLamports(req.tipSol, tipRoute(config.senderUrl));
   }
 
   /** Sign a native transaction: priority fee, the trade, our platform fee, then the tip when one is set. */
-  private nativeTx(req: TradeRequest, instructions: TransactionInstruction[], buy = false) {
+  private nativeTx(req: TradeRequest, instructions: TransactionInstruction[], buy = false, spend?: bigint) {
     const tipped = this.tip(req) > 0n;
     return buildSignedTx({
+      ...(spend !== undefined ? { maxSolOutLamports: this.solOutCap(req, spend) } : {}),
       signer: req.wallet, instructions, validatorTipSol: req.priorityFeeSol, txFeeSol: tipped ? req.tipSol : 0,
       tipAccount: tipped ? tipAccount(tipRoute(config.senderUrl)) : undefined,
       // A live buy lives only a few seconds: one that misses its moment must not fill half a minute later.
@@ -458,7 +466,7 @@ export class ChainExecutor implements Executor {
     const spend = built.lamportsIn ?? req.lamports;
     // The fee transfer rides in the same transaction, after the swap: no trade, no fee.
     const ixs = withFee(built.instructions, req.wallet.publicKey, spend, await this.feeBpsFor(spend, req.feeBps), config.feeWallet);
-    const tx = await this.nativeTx(req, ixs.instructions, true);
+    const tx = await this.nativeTx(req, ixs.instructions, true, spend);
     return this.sendAndRead(req, tx.tx, tx.lastValidBlockHeight, 'buy', built.expectedOut, spend + ixs.fee + this.txCost(req), before, ixs.fee);
   }
 
@@ -473,6 +481,7 @@ export class ChainExecutor implements Executor {
    */
   private async jupiterTx(req: TradeRequest, inputMint: string, outputMint: string, amount: bigint, feeOn: (outAmount: bigint) => bigint, buy = false) {
     const slippageBps = Math.round(req.slippagePct * 100);
+    const loadTables = async (keys: PublicKey[]) => (await Promise.all(keys.map((k) => getConnection().getAddressLookupTable(k)))).map((r) => r.value!).filter(Boolean);
     const found = await this.jup.route(inputMint, outputMint, amount, slippageBps, buy);
     let lastErr: unknown;
     for (const attempt of jupiterAttempts(found.maxAccounts, inputMint === WSOL_MINT ? 'buy' : 'sell')) {
@@ -492,9 +501,11 @@ export class ChainExecutor implements Executor {
         const tip = attempt.tip ? tipInstruction(req.wallet.publicKey, req.tipSol, tipRoute(config.senderUrl)) : null;
         if (tip) extra.push(tip);
         if (extra.length) {
-          signed = await appendInstruction(tx, extra, async (keys) => (await Promise.all(keys.map((k) => getConnection().getAddressLookupTable(k)))).map((r) => r.value!).filter(Boolean));
-        } else if (signed.serialize().length > MAX_TRANSACTION_BYTES) {
-          throw new Error(`transaction too large: ${signed.serialize().length} bytes`);
+          signed = await appendInstruction(tx, extra, loadTables);
+        } else {
+          if (signed.serialize().length > MAX_TRANSACTION_BYTES) throw new Error(`transaction too large: ${signed.serialize().length} bytes`);
+          // The guard reads the accounts the swap keeps in lookup tables, so it needs those tables.
+          if (tx.message.addressTableLookups?.length) addLookupTables(signed, await loadTables(tx.message.addressTableLookups.map((l) => l.accountKey)));
         }
         let lastValid = lastValidBlockHeight;
         if (buy && this.isLive(req)) {
@@ -503,7 +514,7 @@ export class ChainExecutor implements Executor {
           signed.message.recentBlockhash = bh.blockhash;
           lastValid = bh.lastValidBlockHeight;
         }
-        signTx(signed, [req.wallet]);
+        signTx(signed, [req.wallet], { feeWallet: config.feeWallet, ...(buy ? { maxSolOutLamports: this.solOutCap(req, amount) } : {}) });
         return { tx: signed, lastValidBlockHeight: lastValid, quote, fee, tip: tip ? this.tip(req) : 0n };
       } catch (err) {
         lastErr = err;
