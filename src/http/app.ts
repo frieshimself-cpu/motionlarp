@@ -59,6 +59,8 @@ const MIME: Record<string, string> = {
 };
 
 const SECURITY_HEADERS = {
+  // Browsers use HTTPS only for this site for a year (a link typed or followed as http never goes out in the clear).
+  'strict-transport-security': 'max-age=31536000; includeSubDomains',
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
