@@ -11,6 +11,7 @@ import type { CopyRow, OwedSell, Position, SellOut, Store } from '../store.js';
 import { soldShare, type LeaderTrade } from '../watch/parse.js';
 import type { Executor, SignedInfo } from './executor.js';
 import { dueSells, type SellOrder, type SellReason } from './rules.js';
+import { CALLOUT_LEADER } from './settings.js';
 
 export interface EngineDeps {
   store: Store;
@@ -277,6 +278,19 @@ export class Engine {
       }
     }
     void Promise.all(jobs);
+  }
+
+  /**
+   * A coin called out by the owner: bought by every enabled callout copy, each with its own settings (the same buy
+   * path as a copied wallet's buy, from the coin's address alone). `calloutId` makes one callout one transaction: the
+   * same callout arriving twice is acted on once. Returns how many copies took it up.
+   */
+  async onCallout(calloutId: number, mint: string): Promise<number> {
+    if (this.stopped) return 0;
+    const audience = this.deps.store.enabledCopiesForLeader(CALLOUT_LEADER).length;
+    const t: LeaderTrade = { signature: `callout-${calloutId}`, leader: CALLOUT_LEADER, mint, side: 'buy', solLamports: 0n, tokenAmount: 0n, tokensBefore: 0n, tokensAfter: 0n, venue: 'other', slot: 0, blockTime: null, heardAt: Date.now() };
+    await this.onLeaderTrade(t);
+    return audience;
   }
 
   /** SOL balance from memory when it is under a minute old (keepBalancesFresh() renews it every few seconds, and each

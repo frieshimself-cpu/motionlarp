@@ -24,6 +24,11 @@ export interface SellSettings {
   deadCoin: { enabled: boolean; idleSec: number };
 }
 
+/** The "wallet" of a callout copy: a copy that buys the coins the owner calls out instead of following a wallet. It is
+ *  not a valid address (the capital O is not in base58), so it can never be a wallet anyone follows. */
+export const CALLOUT_LEADER = 'CALLOUT';
+export const isCallout = (s: { leader: string }): boolean => s.leader === CALLOUT_LEADER;
+
 export interface CopySettings {
   name: string;
   leader: string;
@@ -107,11 +112,12 @@ export function validateSettings(input: unknown): CopySettings {
   const d = defaultSettings();
   const i = obj(input);
   const leader = String(i.leader ?? '').trim();
-  if (!isWalletAddress(leader)) throw new SettingsError('enter the wallet address to copy (a Solana wallet address)');
+  const callout = leader === CALLOUT_LEADER;
+  if (!callout && !isWalletAddress(leader)) throw new SettingsError('enter the wallet address to copy (a Solana wallet address)');
 
   const buySol = number(i.buySol, d.buySol, 'buy amount');
   if (!(buySol > 0 && buySol <= LIMITS.maxBuySol)) throw new SettingsError(`buy amount must be above 0 and at most ${LIMITS.maxBuySol} SOL`);
-  const minLeaderBuySol = number(i.minLeaderBuySol, d.minLeaderBuySol, 'minimum leader buy');
+  const minLeaderBuySol = callout ? 0 : number(i.minLeaderBuySol, d.minLeaderBuySol, 'minimum leader buy');
   if (!(minLeaderBuySol >= 0)) throw new SettingsError('the minimum leader buy cannot be negative');
   const slippagePct = number(i.slippagePct, d.slippagePct, 'slippage');
   if (!(slippagePct >= 0.5 && slippagePct <= 100)) throw new SettingsError('slippage must be between 0.5 % and 100 %');
@@ -130,7 +136,8 @@ export function validateSettings(input: unknown): CopySettings {
   const m = obj(s.mirror);
   const mode = m.mode === undefined || m.mode === null || m.mode === '' ? d.sell.mirror.mode : m.mode;
   if (mode !== 'same' && mode !== 'all' && mode !== 'exit') throw new SettingsError('sell when they sell: the mode must be "same", "all" or "exit"');
-  const mirror = { enabled: bool(m.enabled, d.sell.mirror.enabled), mode: mode as 'same' | 'all' | 'exit' };
+  // (a callout has no wallet to sell when it sells)
+  const mirror = { enabled: callout ? false : bool(m.enabled, d.sell.mirror.enabled), mode: mode as 'same' | 'all' | 'exit' };
   const basis = s.timedOf === undefined || s.timedOf === null || s.timedOf === '' ? 'left' : s.timedOf;
   if (basis !== 'left' && basis !== 'bag') throw new SettingsError('timed sells: the basis must be "left" (what is left) or "bag" (the original bag)');
   const timedOf = basis as 'left' | 'bag';
@@ -160,7 +167,7 @@ export function validateSettings(input: unknown): CopySettings {
   }
 
   return {
-    name: String(i.name ?? '').trim().slice(0, 40) || `${leader.slice(0, 4)}…${leader.slice(-4)}`,
+    name: String(i.name ?? '').trim().slice(0, 40) || (callout ? 'Callouts' : `${leader.slice(0, 4)}…${leader.slice(-4)}`),
     leader,
     enabled: bool(i.enabled, d.enabled),
     mode: i.mode === 'live' ? 'live' : 'paper',
