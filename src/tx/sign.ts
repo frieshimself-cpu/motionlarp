@@ -5,6 +5,9 @@
 // string, written down or logged.
 import { createPrivateKey, sign as edSign, type KeyObject } from 'node:crypto';
 import type { Keypair, VersionedTransaction } from '@solana/web3.js';
+import { config } from '../config.js';
+import { log } from '../log.js';
+import { assertSafeToSign, guardMode, UnsafeTransactionError, type GuardOptions } from './guard.js';
 
 /** PKCS#8 DER header of an Ed25519 private key: the 32-byte seed follows. */
 const PKCS8_ED25519 = Buffer.from('302e020100300506032b657004220420', 'hex');
@@ -24,8 +27,22 @@ function keyOf(signer: Keypair): KeyObject {
   return k;
 }
 
-/** Signs as VersionedTransaction.sign does: each signer's signature in its own place among the required signers. */
-export function signTx(tx: VersionedTransaction, signers: Keypair[]): void {
+/**
+ * Signs as VersionedTransaction.sign does: each signer's signature in its own place among the required signers. Only
+ * a transaction of the shape a trade has is signed (src/tx/guard.ts): one that could move the wallet's funds anywhere
+ * but into the trade, the platform fee or a tip is refused first, with nothing signed.
+ */
+export function signTx(tx: VersionedTransaction, signers: Keypair[], opts: GuardOptions = { feeWallet: config.feeWallet }): void {
+  const mode = guardMode();
+  if (mode !== 'off') {
+    try {
+      for (const signer of signers) assertSafeToSign(tx, signer.publicKey, opts);
+    } catch (err) {
+      if (!(err instanceof UnsafeTransactionError)) throw err;
+      log.error('refused to sign a transaction that is not a trade', { reason: err.message, mode });
+      if (mode === 'on') throw err;
+    }
+  }
   const message = tx.message.serialize();
   const required = tx.message.staticAccountKeys.slice(0, tx.message.header.numRequiredSignatures);
   for (const signer of signers) {
