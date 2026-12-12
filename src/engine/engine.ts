@@ -11,7 +11,7 @@ import type { CopyRow, OwedSell, Position, SellOut, Store } from '../store.js';
 import { soldShare, type LeaderTrade } from '../watch/parse.js';
 import type { Executor, SignedInfo } from './executor.js';
 import { dueSells, type SellOrder, type SellReason } from './rules.js';
-import { CALLOUT_LEADER } from './settings.js';
+import { CALLER_PREFIX, CALLOUT_LEADER, callerHandle, isCallerLeader } from './settings.js';
 
 export interface EngineDeps {
   store: Store;
@@ -285,9 +285,11 @@ export class Engine {
    * path as a copied wallet's buy, from the coin's address alone). `calloutId` makes one callout one transaction: the
    * same callout arriving twice is acted on once. Returns how many positions it opened (-1: the server is stopping).
    */
-  async onCallout(calloutId: number, mint: string): Promise<number> {
+  async onCallout(calloutId: number | string, mint: string, leader: string = CALLOUT_LEADER): Promise<number> {
     if (this.stopped) return -1;
-    const t: LeaderTrade = { signature: `callout-${calloutId}`, leader: CALLOUT_LEADER, mint, side: 'buy', solLamports: 0n, tokenAmount: 0n, tokensBefore: 0n, tokensAfter: 0n, venue: 'other', slot: 0, blockTime: null, heardAt: Date.now() };
+    // (a pump.fun caller's callout is one signature per caller handle: two handles of one caller are two follows)
+    const signature = leader === CALLOUT_LEADER ? `callout-${calloutId}` : `callout-${calloutId}:${leader}`;
+    const t: LeaderTrade = { signature, leader, mint, side: 'buy', solLamports: 0n, tokenAmount: 0n, tokensBefore: 0n, tokensAfter: 0n, venue: 'other', slot: 0, blockTime: null, heardAt: Date.now() };
     await this.onLeaderTrade(t);
     // (the positions really opened: a user with no wallet, one already holding the coin, a paused copy buy nothing)
     return this.deps.store.countPositionsWithSig(t.signature);
@@ -350,7 +352,7 @@ export class Engine {
   async keepBalancesFresh(): Promise<void> {
     const { store } = this.deps;
     const owners = new Set<string>();
-    for (const leader of new Set([...store.watchedLeaders(), CALLOUT_LEADER])) {
+    for (const leader of new Set([...store.watchedLeaders(), CALLOUT_LEADER, ...store.enabledCallerHandles().map((h) => CALLER_PREFIX + h)])) {
       for (const copy of store.enabledCopiesForLeader(leader)) {
         const w = this.deps.walletFor(copy.userId);
         if (w) owners.add(w.publicKey.toBase58());
@@ -471,7 +473,7 @@ export class Engine {
       // (booked: a feed line that cannot be written must not undo it)
       this.quietly('the feed line of a buy', () => store.addEvent({
         userId: copy.userId, copyId: copy.id, kind: 'buy',
-        message: `Bought ${fmtSol(fill.lamports)} of ${label} — ${t.leader === CALLOUT_LEADER ? 'called out' : `they bought ${fmtSol(t.solLamports)}`}${copyMs !== null && !fill.simulated ? ` · sent ${copyMs} ms after ${t.leader === CALLOUT_LEADER ? 'the callout' : 'their trade was seen'}` : ''}${fill.simulated ? ' (test)' : ''}`,
+        message: `Bought ${fmtSol(fill.lamports)} of ${label} — ${isCallerLeader(t.leader) ? `${callerHandle(t.leader)} called it out` : t.leader === CALLOUT_LEADER ? 'called out' : `they bought ${fmtSol(t.solLamports)}`}${copyMs !== null && !fill.simulated ? ` · sent ${copyMs} ms after ${t.leader === CALLOUT_LEADER || isCallerLeader(t.leader) ? 'the callout' : 'their trade was seen'}` : ''}${fill.simulated ? ' (test)' : ''}`,
         mint: t.mint, signature: fill.simulated ? null : fill.signature,
       }));
     } catch (err) {

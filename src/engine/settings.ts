@@ -27,7 +27,13 @@ export interface SellSettings {
 /** The "wallet" of a callout copy: a copy that buys the coins the owner calls out instead of following a wallet. It is
  *  not a valid address (the capital O is not in base58), so it can never be a wallet anyone follows. */
 export const CALLOUT_LEADER = 'CALLOUT';
-export const isCallout = (s: { leader: string }): boolean => s.leader === CALLOUT_LEADER;
+/** A copy that follows a pump.fun caller: `CALLER:<username, user id or X name>`; it buys what that caller calls out. */
+export const CALLER_PREFIX = 'CALLER:';
+export const isCallerLeader = (leader: string): boolean => leader.startsWith(CALLER_PREFIX);
+/** The handle a caller copy follows, lower-cased. */
+export const callerHandle = (leader: string): string => leader.slice(CALLER_PREFIX.length).toLowerCase();
+/** Copies that follow no wallet: the owner's manual callouts, or a pump.fun caller. */
+export const isCallout = (s: { leader: string }): boolean => s.leader === CALLOUT_LEADER || isCallerLeader(s.leader);
 
 export interface CopySettings {
   name: string;
@@ -111,8 +117,13 @@ export function isWalletAddress(s: string): boolean {
 export function validateSettings(input: unknown): CopySettings {
   const d = defaultSettings();
   const i = obj(input);
-  const leader = String(i.leader ?? '').trim();
-  const callout = leader === CALLOUT_LEADER;
+  let leader = String(i.leader ?? '').trim();
+  if (leader.slice(0, CALLER_PREFIX.length).toUpperCase() === CALLER_PREFIX) {
+    const handle = leader.slice(CALLER_PREFIX.length).trim().toLowerCase();
+    if (!/^[a-z0-9_.-]{1,40}$/.test(handle)) throw new SettingsError('enter the pump.fun username of the caller to follow (letters, numbers, _ . -)');
+    leader = CALLER_PREFIX + handle;
+  }
+  const callout = leader === CALLOUT_LEADER || isCallerLeader(leader);
   if (!callout && !isWalletAddress(leader)) throw new SettingsError('enter the wallet address to copy (a Solana wallet address)');
 
   const buySol = number(i.buySol, d.buySol, 'buy amount');
@@ -167,7 +178,7 @@ export function validateSettings(input: unknown): CopySettings {
   }
 
   return {
-    name: String(i.name ?? '').trim().slice(0, 40) || (callout ? 'Callouts' : `${leader.slice(0, 4)}…${leader.slice(-4)}`),
+    name: String(i.name ?? '').trim().slice(0, 40) || (isCallerLeader(leader) ? callerHandle(leader) : callout ? 'Callouts' : `${leader.slice(0, 4)}…${leader.slice(-4)}`),
     leader,
     enabled: bool(i.enabled, d.enabled),
     mode: i.mode === 'live' ? 'live' : 'paper',

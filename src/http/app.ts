@@ -35,6 +35,8 @@ export interface AppDeps {
   brand?: string;
   /** Forget the cached keypair of a user (after a wallet change). */
   forgetWallet: (userId: number) => void;
+  /** pump.fun's callout feed (who is calling coins out now), for the caller picker. */
+  calloutFeed?: { recentCallouts: () => Promise<{ handles: string[]; symbol: string; followers: number; calls: number; mint: string; at: number }[]> };
   serverInfo: () => { version?: string; live: boolean; maxSolPerBuy: number; watching: number; mode: string; sender?: string; feed?: string; keys?: string; health?: string; sends?: string };
   trustProxy?: boolean;
   /** Platform fee (basis points) this user pays. */
@@ -505,6 +507,12 @@ export function createApp(deps: AppDeps): Server {
     // ── copies ──
     // The latest callouts, for the Callouts tab.
     if (path === '/api/callouts' && method === 'GET') return json(res, 200, { callouts: store.recentCallouts(20) });
+    // Who is calling coins out on pump.fun right now (public data), to pick a caller to follow.
+    if (path === '/api/callers' && method === 'GET') {
+      let list: Awaited<ReturnType<NonNullable<AppDeps['calloutFeed']>['recentCallouts']>> = [];
+      try { list = deps.calloutFeed ? await deps.calloutFeed.recentCallouts() : []; } catch { /* the picker is optional: the list stays empty */ }
+      return json(res, 200, { callers: list.slice(0, 30).map((c) => ({ handle: c.handles[0], symbol: c.symbol, followers: c.followers, calls: c.calls, mint: c.mint, at: c.at })) });
+    }
     if (path === '/api/copies' && method === 'POST') {
       const s = validated(await readJson(req));
       refuseSecondCopy(uid, s.leader);

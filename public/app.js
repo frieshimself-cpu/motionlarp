@@ -8,6 +8,10 @@ let tab = 'dash';
 let history = null;
 let callouts = null;
 const CALLOUT = 'CALLOUT';
+const CALLER = 'CALLER:';
+/** A copy that follows no wallet: the owner's pasted callouts, or a pump.fun caller. */
+const isCo = (leader) => leader === CALLOUT || leader.startsWith(CALLER);
+let callers = [];
 let pollTimer = null;
 /** The viewer's clock decides what "today" is, and on which day each trade closed: its offset now, and its time zone,
  *  whose offset may have been another one when a trade closed (summer time). */
@@ -52,7 +56,7 @@ function render() {
   // Real and test kept apart here too: the real positions' profit, the test ones' beside it.
   const open = openPnl(s.positions);
   // (callouts have their own tab: the count is of the copies of wallets)
-  const wallets = s.copies.filter((c) => c.leader !== CALLOUT);
+  const wallets = s.copies.filter((c) => !isCo(c.leader));
   const activeCopies = wallets.filter((c) => c.enabled).length;
   // Profit cards show real trades once there are any; until then, test trades (labelled).
   const mode = s.pnl.primary;
@@ -97,7 +101,7 @@ function render() {
 
 function renderDash() {
   // (callouts have their own tab)
-  const s = { ...state, copies: state.copies.filter((c) => c.leader !== CALLOUT), positions: state.positions.filter((p) => p.leader !== CALLOUT) };
+  const s = { ...state, copies: state.copies.filter((c) => !isCo(c.leader)), positions: state.positions.filter((p) => !isCo(p.leader)) };
   return `<section class="grid cols">
     <div class="stack">
       ${renderWallet()}
@@ -119,14 +123,19 @@ function renderDash() {
 
 function renderCallouts() {
   const mine = state.copies.find((c) => c.leader === CALLOUT);
-  const open = state.positions.filter((p) => p.leader === CALLOUT);
+  const followed = state.copies.filter((c) => c.leader.startsWith(CALLER));
+  const open = state.positions.filter((p) => isCo(p.leader));
   const list = callouts?.callouts ?? [];
   return `<section class="grid cols">
     <div class="stack">
       ${renderWallet()}
       <div class="card">
-        <div class="card-head"><h2>Callouts</h2><div class="actions">${mine ? '' : '<button class="btn small primary" id="new-callout">Turn on callouts</button>'}</div></div>
-        <div class="card-body flush">${mine ? renderCopy(mine) : '<div class="empty"><b>Callouts are off</b>When a coin is called out you buy it automatically, with your own buy size, fees and sell rules (set up the same way as a copy).</div>'}</div>
+        <div class="card-head"><h2>Callers you follow<span class="sub">${followed.length}</span></h2><div class="actions"><button class="btn small primary" id="new-caller">Follow a caller</button></div></div>
+        <div class="card-body flush">${followed.length ? followed.map(renderCopy).join('') : '<div class="empty"><b>Nobody followed yet</b>Pick a pump.fun caller. The moment they call a coin out, you buy it automatically with your own buy size, fees and sell rules, just like copying a wallet.</div>'}</div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Owner callouts</h2><div class="actions">${mine ? '' : '<button class="btn small" id="new-callout">Turn on</button>'}</div></div>
+        <div class="card-body flush">${mine ? renderCopy(mine) : '<div class="empty"><b>Off</b>Buys the coins the site owner sends out by hand.</div>'}</div>
       </div>
       <div class="card">
         <div class="card-head"><h2>Callout positions<span class="sub">${open.length}</span></h2></div>
@@ -198,7 +207,7 @@ function renderCopy(c) {
     <div class="avatar" style="background:${color}">${esc(initials)}</div>
     <div class="info">
       <div class="name">${esc(c.name)} ${state.server.live ? '<span class="pill live">LIVE</span>' : '<span class="pill test">TEST</span>'}</div>
-      <div class="meta">${c.leader === CALLOUT ? 'every callout' : `<a href="${solscanAcct(c.leader)}" target="_blank" rel="noopener" class="mono">${esc(short(c.leader))}</a>`} · buy <b>${plain(c.buySol)}</b> SOL${c.leader === CALLOUT ? '' : ` when they buy ≥ <b>${plain(c.minLeaderBuySol)}</b> SOL`} · ${esc(feeText(c))} SOL · slippage ${plain(c.slippagePct)}%</div>
+      <div class="meta">${c.leader.startsWith(CALLER) ? `calls by <b>${esc(c.leader.slice(CALLER.length))}</b> on pump.fun` : c.leader === CALLOUT ? 'every callout' : `<a href="${solscanAcct(c.leader)}" target="_blank" rel="noopener" class="mono">${esc(short(c.leader))}</a>`} · buy <b>${plain(c.buySol)}</b> SOL${isCo(c.leader) ? '' : ` when they buy ≥ <b>${plain(c.minLeaderBuySol)}</b> SOL`} · ${esc(feeText(c))} SOL · slippage ${plain(c.slippagePct)}%</div>
       <div class="meta">${copyNumbers(c.stats)}</div>
       <div class="tags">${sellTags(c.sell)}</div>
     </div>
@@ -274,6 +283,7 @@ function renderHistory() {
 function bindDash() {
   $('#new-copy')?.addEventListener('click', () => openEditor());
   $('#new-callout')?.addEventListener('click', () => openEditor(undefined, undefined, 'callout'));
+  $('#new-caller')?.addEventListener('click', async () => { callers = (await api('GET', '/api/callers').catch(() => ({ callers: [] }))).callers; openEditor(undefined, undefined, 'caller'); });
   $$('[data-preset-open]', app).forEach((b) => b.addEventListener('click', () => openEditor(undefined, config.presets.find((p) => p.id === b.dataset.presetOpen))));
   $$('[data-edit]', app).forEach((b) => b.addEventListener('click', () => openEditor(state.copies.find((c) => c.id === Number(b.dataset.edit)))));
   $$('[data-toggle]', app).forEach((el) => el.addEventListener('change', async () => {
@@ -330,9 +340,10 @@ const OF = { left: "of what's left", bag: 'of the original bag' };
 function openEditor(copy, preset, kind) {
   // A callout copy is the same settings with no wallet to follow: its wallet, minimum and "sell when they sell" are
   // out of sight (they hold their fixed values).
-  const callout = copy ? copy.leader === CALLOUT : kind === 'callout';
+  const caller = copy ? copy.leader.startsWith(CALLER) : kind === 'caller';
+  const callout = caller || (copy ? copy.leader === CALLOUT : kind === 'callout');
   // A preset fills everything, the buy amount included; every field can still be changed before saving.
-  const d = copy || { ...config.defaults, ...(preset ? structuredClone(preset.settings) : {}), sell: structuredClone((preset?.settings ?? config.defaults).sell), ...(callout ? { leader: CALLOUT, name: 'Callouts', minLeaderBuySol: 0, buySol: 0.1 } : {}) };
+  const d = copy || { ...config.defaults, ...(preset ? structuredClone(preset.settings) : {}), sell: structuredClone((preset?.settings ?? config.defaults).sell), ...(callout ? { leader: caller ? CALLER : CALLOUT, name: caller ? '' : 'Callouts', minLeaderBuySol: 0, buySol: 0.1 } : {}) };
   if (callout) {
     d.sell.mirror = { ...d.sell.mirror, enabled: false };
     // A coin called out has no wallet to follow out of it: a new callout setup starts with a stop loss on (sell it all
@@ -356,7 +367,8 @@ function openEditor(copy, preset, kind) {
       </div>` : ''}
       <div class="group">
         <div class="title">Who and how much</div>
-        ${callout ? '<div class="hint" style="margin-bottom:10px">Every coin that is called out is bought with the settings below.</div>' : ''}
+        ${caller ? '<div class="hint" style="margin-bottom:10px">The moment this caller calls a coin out on pump.fun, it is bought with the settings below.</div>' : callout ? '<div class="hint" style="margin-bottom:10px">Every coin that is called out is bought with the settings below.</div>' : ''}
+        ${caller ? `<div class="field" style="margin-bottom:10px"><label for="f-caller">pump.fun username to follow</label><input id="f-caller" type="text" list="callers-list" value="${esc(copy ? d.leader.slice(CALLER.length) : '')}" placeholder="their pump.fun username" autocomplete="off" spellcheck="false" required><datalist id="callers-list">${callers.map((c) => `<option value="${esc(c.handle)}">${esc(c.handle)} · ${esc(c.symbol)} · ${c.followers} followers</option>`).join('')}</datalist><div class="hint">${callers.length ? 'Start typing, or pick one who is calling coins out right now.' : 'Their name as it shows on pump.fun.'}</div></div>` : ''}
         <div class="row2" ${callout ? 'style="display:none"' : ''}>
           <div class="field"><label for="f-leader">${copy ? 'Wallet to copy' : 'Wallets to copy'}</label>${copy
             ? `<input id="f-leader" type="text" value="${esc(d.leader)}" placeholder="Solana wallet address" autocomplete="off" spellcheck="false" required>`
@@ -488,11 +500,13 @@ function openEditor(copy, preset, kind) {
     };
     const num = (el) => parse(el, el.getAttribute('aria-label') || 'a box', null);
     const rows = (sel, a, b) => $$(sel, form).map((r) => ({ [a]: num($('[data-a]', r)), [b]: num($('[data-b]', r)) }));
-    const leaders = [...new Set($('#f-leader').value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
-    if (!copy && !leaders.length) bad.push('Wallet to copy: paste the address of the wallet to copy');
+    const callerName = caller ? $('#f-caller').value.trim().replace(/^@/, '') : '';
+    const leaders = caller ? (callerName ? [CALLER + callerName] : []) : [...new Set($('#f-leader').value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
+    if (caller && !callerName) bad.push('pump.fun username: type the name of the caller to follow');
+    if (!caller && !copy && !leaders.length) bad.push('Wallet to copy: paste the address of the wallet to copy');
     const nick = $('#f-name').value.trim();
     const body = {
-      leader: leaders[0] ?? '',
+      leader: copy ? (caller ? leaders[0] : copy.leader === CALLOUT ? CALLOUT : leaders[0] ?? '') : leaders[0] ?? '',
       name: nick,
       enabled: copy ? copy.enabled : true,
       buySol: parse($('#f-buy'), 'Your buy'),
@@ -542,7 +556,7 @@ function openEditor(copy, preset, kind) {
       $('#form-err').innerHTML = `<div class="err">${esc(which + (partial ? err.message.replace(/\.$/, '') : err.message) + partial)}</div>`;
     }
   });
-  setTimeout(() => (copy || preset ? $('#f-buy') : $('#f-leader')).focus(), 30);
+  setTimeout(() => (copy || preset ? $('#f-buy') : caller ? $('#f-caller') : $('#f-leader')).focus(), 30);
 }
 
 // ── data loop ────────────────────────────────────────────────────────────

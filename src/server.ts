@@ -8,6 +8,7 @@ import { decryptSecret } from './crypto.js';
 import { Engine } from './engine/engine.js';
 import { ChainExecutor } from './engine/executor.js';
 import { createApp } from './http/app.js';
+import { CalloutFeed } from './callout-feed.js';
 import { log, safeErrorMessage } from './log.js';
 import { Store } from './store.js';
 import { parseFeeConfig } from './fee.js';
@@ -109,7 +110,10 @@ async function runChecks() {
   health = report.ok ? 'all working' : `needs attention: ${report.checks.filter((c) => !c.ok && !c.optional).map((c) => c.name).join(', ')}`;
   return report;
 }
+const calloutFeed = new CalloutFeed({ store, engine });
+calloutFeed.start();
 const app = createApp({
+  calloutFeed,
   store, engine, executor, masterKey: config.masterKey, secureCookies: config.secureCookies,
   verifyCoin: async (mint) => {
     const info = await getConnection().getAccountInfo(new PublicKey(mint), 'processed');

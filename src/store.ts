@@ -3,7 +3,7 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { CALLOUT_LEADER, type CopySettings, type SellSettings } from './engine/settings.js';
+import { CALLER_PREFIX, CALLOUT_LEADER, callerHandle, isCallerLeader, type CopySettings, type SellSettings } from './engine/settings.js';
 import type { SellOrder, SellReason } from './engine/rules.js';
 
 export type PositionStatus = 'opening' | 'open' | 'closed' | 'failed';
@@ -555,7 +555,12 @@ export class Store {
    *  keeps working after a copy is paused or deleted). */
   watchedLeaders(): string[] {
     // (callouts follow no wallet: there is nothing to watch for them)
-    return this.all("SELECT c.leader FROM copies c JOIN users u ON u.id = c.user_id WHERE c.enabled = 1 AND c.deleted = 0 AND u.disabled = 0 UNION SELECT leader FROM positions WHERE status IN ('opening','open')").map((r) => String(r.leader)).filter((l) => l !== CALLOUT_LEADER);
+    return this.all("SELECT c.leader FROM copies c JOIN users u ON u.id = c.user_id WHERE c.enabled = 1 AND c.deleted = 0 AND u.disabled = 0 UNION SELECT leader FROM positions WHERE status IN ('opening','open')").map((r) => String(r.leader)).filter((l) => l !== CALLOUT_LEADER && !isCallerLeader(l));
+  }
+  /** The pump.fun callers followed by an enabled copy (lower-cased handles): whose callouts to act on. */
+  enabledCallerHandles(): string[] {
+    const rows = this.all("SELECT DISTINCT c.leader FROM copies c JOIN users u ON u.id = c.user_id WHERE c.enabled = 1 AND c.deleted = 0 AND u.disabled = 0 AND c.leader LIKE ?", `${CALLER_PREFIX}%`);
+    return rows.map((r) => callerHandle(String(r.leader)));
   }
 
   // ── callouts ──────────────────────────────────────────────────────────
