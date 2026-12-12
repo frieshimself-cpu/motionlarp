@@ -120,7 +120,7 @@ export function validateSettings(input: unknown): CopySettings {
   let leader = String(i.leader ?? '').trim();
   if (leader.slice(0, CALLER_PREFIX.length).toUpperCase() === CALLER_PREFIX) {
     const handle = leader.slice(CALLER_PREFIX.length).trim().toLowerCase();
-    if (!/^[a-z0-9_.-]{1,40}$/.test(handle)) throw new SettingsError('enter the pump.fun username of the caller to follow (letters, numbers, _ . -)');
+    if (!/^[a-z0-9_.-]{1,64}$/.test(handle)) throw new SettingsError('enter the wallet address (or pump.fun username) of the caller to follow');
     leader = CALLER_PREFIX + handle;
   }
   const callout = leader === CALLOUT_LEADER || isCallerLeader(leader);
@@ -178,7 +178,7 @@ export function validateSettings(input: unknown): CopySettings {
   }
 
   return {
-    name: String(i.name ?? '').trim().slice(0, 40) || (isCallerLeader(leader) ? callerHandle(leader) : callout ? 'Callouts' : `${leader.slice(0, 4)}…${leader.slice(-4)}`),
+    name: String(i.name ?? '').trim().slice(0, 40) || (isCallerLeader(leader) ? (callerHandle(leader).length > 20 ? `${callerHandle(leader).slice(0, 4)}…${callerHandle(leader).slice(-4)}` : callerHandle(leader)) : callout ? 'Callouts' : `${leader.slice(0, 4)}…${leader.slice(-4)}`),
     leader,
     enabled: bool(i.enabled, d.enabled),
     mode: i.mode === 'live' ? 'live' : 'paper',

@@ -16,9 +16,11 @@ const FEED_URL = 'https://frontend-api-v3.pump.fun/home-feed/new?pageSize=20&cha
 export interface FeedCallout {
   id: string;
   mint: string;
-  /** The caller by every name a copy may follow: pump.fun username, user id, X username (lower-cased). */
+  /** The caller by every name a copy may follow: pump.fun username, user id, X username, wallet address (lower-cased). */
   handles: string[];
   at: number; // when it was called (ms)
+  /** The caller's wallet as pump.fun spells it (handles hold it lower-cased). */
+  wallet: string;
   /** For the picker on the site. */
   symbol: string;
   followers: number;
@@ -43,8 +45,8 @@ export function parseFeed(page: unknown): FeedCallout[] {
       const id = String(co.calloutId ?? '');
       const at = Date.parse(String(co.calloutTimestamp ?? ''));
       if (!id || !Number.isFinite(at) || !isMint(c.coinMint)) continue;
-      const handles = [pos.userName, pos.userId, pos.xUsername].filter((h): h is string => typeof h === 'string' && h.length > 0).map((h) => h.toLowerCase());
-      if (handles.length) out.push({ id, mint: c.coinMint, handles: [...new Set(handles)], at, symbol: String(c.symbol ?? '').slice(0, 20), followers: Number(pos.followerCount) || 0, calls: Number(pos.totalCallouts) || 0 });
+      const handles = [pos.userName, pos.userId, pos.xUsername, pos.walletAddress].filter((h): h is string => typeof h === 'string' && h.length > 0).map((h) => h.toLowerCase());
+      if (handles.length) out.push({ id, mint: c.coinMint, handles: [...new Set(handles)], at, wallet: typeof pos.walletAddress === 'string' ? pos.walletAddress : '', symbol: String(c.symbol ?? '').slice(0, 20), followers: Number(pos.followerCount) || 0, calls: Number(pos.totalCallouts) || 0 });
     } catch { /* an item that is not shaped like a callout is not one */ }
   }
   return out;

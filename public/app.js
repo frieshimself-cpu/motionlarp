@@ -207,7 +207,7 @@ function renderCopy(c) {
     <div class="avatar" style="background:${color}">${esc(initials)}</div>
     <div class="info">
       <div class="name">${esc(c.name)} ${state.server.live ? '<span class="pill live">LIVE</span>' : '<span class="pill test">TEST</span>'}</div>
-      <div class="meta">${c.leader.startsWith(CALLER) ? `calls by <b>${esc(c.leader.slice(CALLER.length))}</b> on pump.fun` : c.leader === CALLOUT ? 'every callout' : `<a href="${solscanAcct(c.leader)}" target="_blank" rel="noopener" class="mono">${esc(short(c.leader))}</a>`} · buy <b>${plain(c.buySol)}</b> SOL${isCo(c.leader) ? '' : ` when they buy ≥ <b>${plain(c.minLeaderBuySol)}</b> SOL`} · ${esc(feeText(c))} SOL · slippage ${plain(c.slippagePct)}%</div>
+      <div class="meta">${c.leader.startsWith(CALLER) ? `calls by <b>${esc(c.leader.length - CALLER.length > 20 ? short(c.leader.slice(CALLER.length)) : c.leader.slice(CALLER.length))}</b> on pump.fun` : c.leader === CALLOUT ? 'every callout' : `<a href="${solscanAcct(c.leader)}" target="_blank" rel="noopener" class="mono">${esc(short(c.leader))}</a>`} · buy <b>${plain(c.buySol)}</b> SOL${isCo(c.leader) ? '' : ` when they buy ≥ <b>${plain(c.minLeaderBuySol)}</b> SOL`} · ${esc(feeText(c))} SOL · slippage ${plain(c.slippagePct)}%</div>
       <div class="meta">${copyNumbers(c.stats)}</div>
       <div class="tags">${sellTags(c.sell)}</div>
     </div>
@@ -368,7 +368,7 @@ function openEditor(copy, preset, kind) {
       <div class="group">
         <div class="title">Who and how much</div>
         ${caller ? '<div class="hint" style="margin-bottom:10px">The moment this caller calls a coin out on pump.fun, it is bought with the settings below.</div>' : callout ? '<div class="hint" style="margin-bottom:10px">Every coin that is called out is bought with the settings below.</div>' : ''}
-        ${caller ? `<div class="field" style="margin-bottom:10px"><label for="f-caller">pump.fun username to follow</label><input id="f-caller" type="text" list="callers-list" value="${esc(copy ? d.leader.slice(CALLER.length) : '')}" placeholder="their pump.fun username" autocomplete="off" spellcheck="false" required><datalist id="callers-list">${callers.map((c) => `<option value="${esc(c.handle)}">${esc(c.handle)} · ${esc(c.symbol)} · ${c.followers} followers</option>`).join('')}</datalist><div class="hint">${callers.length ? 'Start typing, or pick one who is calling coins out right now.' : 'Their name as it shows on pump.fun.'}</div></div>` : ''}
+        ${caller ? `<div class="field" style="margin-bottom:10px"><label for="f-caller">Caller's wallet address</label><input id="f-caller" type="text" list="callers-list" value="${esc(copy ? d.leader.slice(CALLER.length) : '')}" placeholder="Paste the wallet of the person who calls coins out (a pump.fun username works too)" autocomplete="off" spellcheck="false" required><datalist id="callers-list">${callers.map((c) => `<option value="${esc(c.wallet || c.handle)}">${esc(c.handle)} · ${esc(c.symbol)} · ${c.followers} followers</option>`).join('')}</datalist><div class="hint">${callers.length ? 'Paste their wallet, or pick one who is calling coins out right now.' : 'The wallet they trade and call out from.'}</div></div>` : ''}
         <div class="row2" ${callout ? 'style="display:none"' : ''}>
           <div class="field"><label for="f-leader">${copy ? 'Wallet to copy' : 'Wallets to copy'}</label>${copy
             ? `<input id="f-leader" type="text" value="${esc(d.leader)}" placeholder="Solana wallet address" autocomplete="off" spellcheck="false" required>`
@@ -502,7 +502,7 @@ function openEditor(copy, preset, kind) {
     const rows = (sel, a, b) => $$(sel, form).map((r) => ({ [a]: num($('[data-a]', r)), [b]: num($('[data-b]', r)) }));
     const callerName = caller ? $('#f-caller').value.trim().replace(/^@/, '') : '';
     const leaders = caller ? (callerName ? [CALLER + callerName] : []) : [...new Set($('#f-leader').value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
-    if (caller && !callerName) bad.push('pump.fun username: type the name of the caller to follow');
+    if (caller && !callerName) bad.push('Caller: paste the wallet address of the person to follow');
     if (!caller && !copy && !leaders.length) bad.push('Wallet to copy: paste the address of the wallet to copy');
     const nick = $('#f-name').value.trim();
     const body = {

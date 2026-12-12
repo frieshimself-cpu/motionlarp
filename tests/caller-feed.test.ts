@@ -23,9 +23,9 @@ class FakeExecutor implements Executor {
 }
 
 /** One element of `coins` as pump.fun's feed serves it (only the fields we read). */
-const item = (o: { id: string; mint?: string; user?: string; userId?: string; x?: string | null; at: number; chain?: string; kind?: string }) => ({
+const item = (o: { wallet?: string; id: string; mint?: string; user?: string; userId?: string; x?: string | null; at: number; chain?: string; kind?: string }) => ({
   coinMint: o.mint ?? MINT, chain: o.chain ?? 'solana',
-  position: { userId: o.userId ?? 'uid-1', userName: o.user ?? 'Dearshrimp', xUsername: o.x ?? null, contentKind: o.kind ?? 'callout', callout: { calloutId: o.id, calloutTimestamp: new Date(o.at).toISOString() } },
+  position: { userId: o.userId ?? 'uid-1', userName: o.user ?? 'Dearshrimp', walletAddress: o.wallet ?? null, xUsername: o.x ?? null, contentKind: o.kind ?? 'callout', callout: { calloutId: o.id, calloutTimestamp: new Date(o.at).toISOString() } },
   contentKind: o.kind ?? 'callout',
 });
 
@@ -50,7 +50,7 @@ describe('a copy that follows a caller', () => {
     expect(s.name).not.toBe('');
   });
   it('refuses an empty or odd handle', () => {
-    for (const bad of ['CALLER:', 'CALLER:   ', 'CALLER:a b', 'CALLER:<script>', 'CALLER:' + 'x'.repeat(60)]) expect(() => validateSettings({ leader: bad, buySol: 1 }), bad).toThrow(SettingsError);
+    for (const bad of ['CALLER:', 'CALLER:   ', 'CALLER:a b', 'CALLER:<script>', 'CALLER:' + 'x'.repeat(70)]) expect(() => validateSettings({ leader: bad, buySol: 1 }), bad).toThrow(SettingsError);
   });
   it('is not a wallet to watch', () => {
     const uid = user('a'); follow(uid, 'dearshrimp');
@@ -97,6 +97,23 @@ describe('reading pump.fun\'s feed', () => {
   });
   it('drops items with a missing or invalid coin address', () => {
     expect(parseFeed({ coins: [item({ id: 'x', mint: 'nope', at: 1 })] })).toEqual([]);
+  });
+});
+
+describe('following a caller by their wallet', () => {
+  const W = 'CnPWKinPe6ZomPrVUZkqm23UgSPXN4bP9Y47MvAhK5bR';
+  it('the feed names the caller by wallet too', () => {
+    expect(parseFeed({ coins: [item({ id: 'w1', at: 1, wallet: W })] })[0]!.handles).toContain(W.toLowerCase());
+  });
+  it('a copy made from just the wallet address buys when that wallet\'s owner calls a coin out', async () => {
+    const uid = user('a');
+    const s = validateSettings({ leader: CALLER_PREFIX + W, buySol: 7 });
+    expect(s.leader).toBe(CALLER_PREFIX + W.toLowerCase());
+    store.createCopy(uid, s);
+    const feed = new CalloutFeed({ store, engine, fetchPage: async () => ({ coins: [item({ id: 'w2', at: clock - 800, wallet: W, user: 'Whoever' })] }), now: () => clock, maxAgeMs: 45_000 });
+    await feed.poll();
+    expect(ex.buys).toHaveLength(1);
+    expect(ex.buys[0]!.lamports).toBe(7n * SOL);
   });
 });
 
