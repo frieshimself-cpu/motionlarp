@@ -69,9 +69,9 @@ function render() {
     <header class="topbar"><div class="topbar-in">
       ${brandHtml(config.brand)}
       <nav class="nav">
-        <button class="${tab === 'dash' ? 'on' : ''}" data-tab="dash">Dashboard</button>
+        <button class="${tab === 'dash' ? 'on' : ''}" data-tab="dash" title="Copy a wallet: you buy when it buys">Wallets</button>
+        <button class="${tab === 'callouts' ? 'on' : ''}" data-tab="callouts" title="Copy a caller: you buy when they call a coin out on pump.fun">Callouts</button>
         <button class="${tab === 'history' ? 'on' : ''}" data-tab="history">History</button>
-        <button class="${tab === 'callouts' ? 'on' : ''}" data-tab="callouts">Callouts</button>
       </nav>
       <div class="right">
         ${modePill(s.server)}
@@ -101,7 +101,8 @@ function render() {
 
 function renderDash() {
   // (callouts have their own tab)
-  const s = { ...state, copies: state.copies.filter((c) => !isCo(c.leader)), positions: state.positions.filter((p) => !isCo(p.leader)) };
+  const coIds = new Set(state.copies.filter((c) => isCo(c.leader)).map((c) => c.id));
+  const s = { ...state, copies: state.copies.filter((c) => !isCo(c.leader)), positions: state.positions.filter((p) => !isCo(p.leader)), events: state.events.filter((e) => !coIds.has(e.copyId)) };
   return `<section class="grid cols">
     <div class="stack">
       ${renderWallet()}
@@ -122,29 +123,35 @@ function renderDash() {
 }
 
 function renderCallouts() {
+  // The same layout as the Wallets tab: your copies (with the one-click presets), open positions, and the activity.
   const mine = state.copies.find((c) => c.leader === CALLOUT);
   const followed = state.copies.filter((c) => c.leader.startsWith(CALLER));
   const open = state.positions.filter((p) => isCo(p.leader));
+  const coIds = new Set(state.copies.filter((c) => isCo(c.leader)).map((c) => c.id));
+  const events = state.events.filter((e) => coIds.has(e.copyId));
   const list = callouts?.callouts ?? [];
   return `<section class="grid cols">
     <div class="stack">
       ${renderWallet()}
       <div class="card">
-        <div class="card-head"><h2>Callers you follow<span class="sub">${followed.length}</span></h2><div class="actions"><button class="btn small primary" id="new-caller">Follow a caller</button></div></div>
-        <div class="card-body flush">${followed.length ? followed.map(renderCopy).join('') : '<div class="empty"><b>Nobody followed yet</b>Pick a pump.fun caller. The moment they call a coin out, you buy it automatically with your own buy size, fees and sell rules, just like copying a wallet.</div>'}</div>
+        <div class="card-head"><h2>Callout copies<span class="sub">${followed.length}</span></h2><div class="actions">${(config.presets ?? []).map((p) => `<button class="btn small" data-caller-preset="${esc(p.id)}" title="One click: the buy size, fees and sell rules filled in (you add the caller's wallet)">${esc(p.name)} preset</button>`).join('')}<button class="btn small primary" id="new-caller">Follow a caller</button></div></div>
+        <div class="card-body flush">${followed.length ? followed.map(renderCopy).join('') : '<div class="empty"><b>No callers followed yet</b>Paste the wallet of someone who calls coins out on pump.fun. The moment they call one out, you buy it, with your own buy size, fees and sell rules.</div>'}</div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Open positions<span class="sub">${open.length}</span></h2></div>
+        <div class="card-body flush">${open.length ? open.map(renderPosition).join('') : '<div class="empty"><b>Nothing open</b>A position appears the moment a caller you follow calls a coin out.</div>'}</div>
+      </div>
+    </div>
+    <div class="stack">
+      <div class="card">
+        <div class="card-head"><h2>Activity<span class="sub">every callout buy, sell and skip</span></h2></div>
+        <div class="card-body flush">${events.length ? `<ul class="feed">${events.map(renderEvent).join('')}</ul>` : '<div class="empty">Nothing yet.</div>'}</div>
       </div>
       <div class="card">
         <div class="card-head"><h2>Owner callouts</h2><div class="actions">${mine ? '' : '<button class="btn small" id="new-callout">Turn on</button>'}</div></div>
         <div class="card-body flush">${mine ? renderCopy(mine) : '<div class="empty"><b>Off</b>Buys the coins the site owner sends out by hand.</div>'}</div>
+        ${mine && list.length ? `<div class="card-body flush"><ul class="feed">${list.slice(0, 5).map((c) => `<li class="buy"><span class="ic">↗</span><div><div class="msg"><a href="${coinLink(c.mint)}" target="_blank" rel="noopener" class="mono">${esc(short(c.mint))}</a></div><div class="when">${ago(c.createdAt)}</div></div></li>`).join('')}</ul></div>` : ''}
       </div>
-      <div class="card">
-        <div class="card-head"><h2>Callout positions<span class="sub">${open.length}</span></h2></div>
-        <div class="card-body flush">${open.length ? open.map(renderPosition).join('') : '<div class="empty"><b>Nothing open</b>A position appears the moment a coin is called out.</div>'}</div>
-      </div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h2>Latest callouts<span class="sub">newest first</span></h2></div>
-      <div class="card-body flush">${list.length ? `<ul class="feed">${list.map((c) => `<li class="buy"><span class="ic">↗</span><div><div class="msg"><a href="${coinLink(c.mint)}" target="_blank" rel="noopener" class="mono">${esc(short(c.mint))}</a></div><div class="when">${ago(c.createdAt)}</div></div></li>`).join('')}</ul>` : '<div class="empty">No callouts yet.</div>'}</div>
     </div>
   </section>`;
 }
@@ -283,6 +290,7 @@ function renderHistory() {
 function bindDash() {
   $('#new-copy')?.addEventListener('click', () => openEditor());
   $('#new-callout')?.addEventListener('click', () => openEditor(undefined, undefined, 'callout'));
+  $$('[data-caller-preset]', app).forEach((b) => b.addEventListener('click', async () => { callers = (await api('GET', '/api/callers').catch(() => ({ callers: [] }))).callers; openEditor(undefined, config.presets.find((p) => p.id === b.dataset.callerPreset), 'caller'); }));
   $('#new-caller')?.addEventListener('click', async () => { callers = (await api('GET', '/api/callers').catch(() => ({ callers: [] }))).callers; openEditor(undefined, undefined, 'caller'); });
   $$('[data-preset-open]', app).forEach((b) => b.addEventListener('click', () => openEditor(undefined, config.presets.find((p) => p.id === b.dataset.presetOpen))));
   $$('[data-edit]', app).forEach((b) => b.addEventListener('click', () => openEditor(state.copies.find((c) => c.id === Number(b.dataset.edit)))));
@@ -343,12 +351,12 @@ function openEditor(copy, preset, kind) {
   const caller = copy ? copy.leader.startsWith(CALLER) : kind === 'caller';
   const callout = caller || (copy ? copy.leader === CALLOUT : kind === 'callout');
   // A preset fills everything, the buy amount included; every field can still be changed before saving.
-  const d = copy || { ...config.defaults, ...(preset ? structuredClone(preset.settings) : {}), sell: structuredClone((preset?.settings ?? config.defaults).sell), ...(callout ? { leader: caller ? CALLER : CALLOUT, name: caller ? '' : 'Callouts', minLeaderBuySol: 0, buySol: 0.1 } : {}) };
+  const d = copy || { ...config.defaults, ...(preset ? structuredClone(preset.settings) : {}), sell: structuredClone((preset?.settings ?? config.defaults).sell), ...(callout ? { leader: caller ? CALLER : CALLOUT, name: caller ? '' : 'Callouts', minLeaderBuySol: 0, ...(preset ? {} : { buySol: 0.1 }) } : {}) };
   if (callout) {
     d.sell.mirror = { ...d.sell.mirror, enabled: false };
     // A coin called out has no wallet to follow out of it: a new callout setup starts with a stop loss on (sell it all
     // at 30 % down), which can be changed or switched off like any rule.
-    if (!copy && !d.sell.stopLoss.length) d.sell.stopLoss = [{ lossPct: 30, percent: 100 }];
+    if (!copy && !preset && !d.sell.stopLoss.length) d.sell.stopLoss = [{ lossPct: 30, percent: 100 }];
   }
   const timedOf = d.sell.timedOf === 'bag' ? 'bag' : 'left';
   const mirrorMode = ['all', 'exit'].includes(d.sell.mirror.mode) ? d.sell.mirror.mode : 'same';
@@ -360,10 +368,10 @@ function openEditor(copy, preset, kind) {
     <form id="copy-form" novalidate>
     <div class="modal-head"><h3>${copy ? `Edit ${esc(copy.name)}` : callout ? 'Callouts' : 'New copy'}</h3><button type="button" class="btn small ghost" id="cancel-x" aria-label="Close">✕</button></div>
     <div class="modal-body">
-      ${!copy && !callout && presets.length ? `<div class="group preset-bar">
+      ${!copy && (caller || !callout) && presets.length ? `<div class="group preset-bar">
         <div class="title">One-click setup</div>
         <div class="presets">${presets.map((p) => `<button type="button" class="btn ${preset?.id === p.id ? 'primary' : ''}" data-use-preset="${esc(p.id)}">${esc(p.name)}</button>`).join('')}
-          <span class="dim" style="font-size:12.5px">${preset ? `<b>${esc(preset.name)}</b> is filled in below. Check the buy amount and press Start copying.` : 'Fills in the wallet, the fees and the sell rules for you.'}</span></div>
+          <span class="dim" style="font-size:12.5px">${preset ? `<b>${esc(preset.name)}</b> is filled in below. Check the buy amount${caller ? ', add the caller\'s wallet' : ''} and press Start copying.` : caller ? 'Fills in the buy size, the fees and the sell rules for you.' : 'Fills in the wallet, the fees and the sell rules for you.'}</span></div>
       </div>` : ''}
       <div class="group">
         <div class="title">Who and how much</div>
@@ -460,7 +468,7 @@ function openEditor(copy, preset, kind) {
   $('#f-buy').addEventListener('input', buyHint);
   $('#f-mirror-mode').addEventListener('click', hints);
   $('#f-timed-of').addEventListener('click', hints);
-  $$('[data-use-preset]', form).forEach((b) => b.addEventListener('click', () => openEditor(undefined, presets.find((p) => p.id === b.dataset.usePreset))));
+  $$('[data-use-preset]', form).forEach((b) => b.addEventListener('click', () => openEditor(undefined, presets.find((p) => p.id === b.dataset.usePreset), caller ? 'caller' : undefined)));
   $$('[data-rule] [data-on]', form).forEach((cb) => cb.addEventListener('change', () => cb.closest('.rule').classList.toggle('off', !cb.checked)));
   form.addEventListener('click', (e) => {
     const t = e.target.closest('button');
