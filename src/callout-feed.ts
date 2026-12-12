@@ -2,7 +2,7 @@
 // appears there with who called it. A copy that follows a caller (leader `CALLER:<handle>`) buys the coin at once with
 // its own size and sell rules, as a copy of a wallet buys what the wallet buys.
 //
-// The feed is polled about once a second, and only while some copy follows a caller. A callout is acted on once (its id
+// The feed is polled about three times a second, and only while some copy follows a caller. A callout is acted on once (its id
 // is remembered, and the buy is keyed by it), and only while it is fresh: a restart, or a copy switched on later, never
 // buys what was called minutes ago.
 import { PublicKey } from '@solana/web3.js';
@@ -11,7 +11,7 @@ import { CALLER_PREFIX } from './engine/settings.js';
 import { log } from './log.js';
 import type { Store } from './store.js';
 
-const FEED_URL = 'https://frontend-api-v3.pump.fun/home-feed/new?pageSize=50&chain=solana&minCostBasisUsd=0&minCalloutMarketCapUsd=0';
+const FEED_URL = 'https://frontend-api-v3.pump.fun/home-feed/new?pageSize=20&chain=solana&minCostBasisUsd=0&minCalloutMarketCapUsd=0';
 
 export interface FeedCallout {
   id: string;
@@ -63,6 +63,8 @@ export class CalloutFeed {
   private readonly seen = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
+  /** After a failed read (pump.fun busy, a limit) the feed is left alone until then. */
+  private pauseUntil = 0;
   /** What the last poll did, for the status page. */
   status = { polls: 0, lastOk: 0, lastError: '', acted: 0, lastLagMs: null as number | null };
 
@@ -74,7 +76,7 @@ export class CalloutFeed {
   async poll(): Promise<void> {
     const { store, engine } = this.deps;
     const followed = new Set(store.enabledCallerHandles());
-    if (!followed.size) return;
+    if (!followed.size || this.now < this.pauseUntil) return;
     try {
       const page = await (this.deps.fetchPage ?? defaultFetch)();
       this.status.polls++;
@@ -94,6 +96,7 @@ export class CalloutFeed {
         }
       }
     } catch (err) {
+      this.pauseUntil = this.now + 2_000;
       this.status.lastError = err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160);
       log.warn('callout feed read failed', { error: this.status.lastError });
     }
@@ -108,7 +111,8 @@ export class CalloutFeed {
     return list;
   }
 
-  start(everyMs = 1000): void {
+  /** Every 300 ms: the feed shows a callout about 2 s after it is made (median), so each 100 ms saved is real. */
+  start(everyMs = 300): void {
     if (this.timer) return;
     const tick = async () => {
       if (!this.busy) { this.busy = true; try { await this.poll(); } finally { this.busy = false; } }

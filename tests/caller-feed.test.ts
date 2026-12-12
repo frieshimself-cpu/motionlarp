@@ -142,6 +142,9 @@ describe('the feed loop', () => {
     let n = 0;
     const feed = new CalloutFeed({ store, engine, fetchPage: async () => { if (n++ === 0) throw new Error('boom'); return { coins: [item({ id: 'c1', at: clock - 500 })] }; }, now: () => clock, maxAgeMs: 45_000 });
     await expect(feed.poll()).resolves.toBeUndefined();
+    await feed.poll(); // (right after a failure the feed is left alone for a moment: nothing is read)
+    expect(n).toBe(1);
+    clock += 3_000;
     await feed.poll();
     expect(ex.buys).toHaveLength(1);
   });
